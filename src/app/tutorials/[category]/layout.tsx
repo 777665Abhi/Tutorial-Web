@@ -1,5 +1,6 @@
 import Link from 'next/link';
 import { getTopicsForCategory, Topic } from '@/lib/content';
+import './category.css';
 
 export default async function CategoryLayout({
   children,
@@ -15,9 +16,9 @@ export default async function CategoryLayout({
   };
 
   return (
-    <div className="container" style={{ display: 'flex', gap: '2rem', marginTop: '2rem', minHeight: 'calc(100vh - 100px)' }}>
+    <div className="container tutorial-layout">
       {/* Left Sidebar Curriculum (Glass) */}
-      <aside className="glass-panel" style={{ width: '280px', padding: '2rem 1rem', position: 'sticky', top: '100px', height: 'max-content', maxHeight: 'calc(100vh - 120px)', overflowY: 'auto' }}>
+      <aside className="glass-panel tutorial-sidebar">
         <h3 className="text-gradient" style={{ marginBottom: '1.5rem', paddingLeft: '1rem', fontSize: '1.2rem' }}>
           {formatCategoryName(params.category)}
         </h3>
@@ -38,7 +39,7 @@ export default async function CategoryLayout({
       </aside>
 
       {/* Main Content Area */}
-      <main style={{ flex: 1 }}>
+      <main className="tutorial-main">
         {children}
       </main>
     </div>

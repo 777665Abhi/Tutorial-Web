@@ -1,3 +1,44 @@
+/* Tutorial shell: fixed-width sidebar + flexible content */
+.tutorial-layout {
+  display: flex;
+  gap: 2rem;
+  margin-top: 2rem;
+  min-height: calc(100vh - 100px);
+}
+
+.tutorial-sidebar {
+  width: 280px;
+  flex-shrink: 0;          /* hold 280px: without this, wide code blocks in the
+                              content squeeze the sidebar and clip its labels */
+  padding: 2rem 1rem;
+  position: sticky;
+  top: 100px;
+  height: max-content;
+  max-height: calc(100vh - 120px);
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+.tutorial-main {
+  flex: 1;
+  min-width: 0;            /* overrides min-width:auto so <pre> scrolls
+                              instead of forcing the whole row wider */
+}
+
+/* Stack on narrow screens, where a fixed 280px rail would crush the content */
+@media (max-width: 900px) {
+  .tutorial-layout {
+    flex-direction: column;
+    gap: 1.5rem;
+  }
+
+  .tutorial-sidebar {
+    width: 100%;
+    position: static;
+    max-height: 320px;
+  }
+}
+
 .topic-list {
   display: flex;
   flex-direction: column;

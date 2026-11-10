@@ -1,0 +1,30 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(git pull *)",
+      "Bash(git stash *)",
+      "Bash(git rev-list *)",
+      "Bash(gh repo *)",
+      "Bash(git push *)",
+      "Read(//tmp/**)",
+      "Bash(curl -s http://localhost:3000/tutorials/android-interview/01-core-components -o /tmp/p2.html)",
+      "Bash(f=\".next/static/css/app/tutorials/[category]/layout.css\" && echo \"=== media queries ===\" && grep -n \"@media\" \"$f\" && echo \"=== sidebar block ===\" && sed -n '/\\\\.tutorial-sidebar/,/^}/p' \"$f\")",
+      "Bash(taskkill //F //IM node.exe)",
+      "Bash(npx --no-install playwright --version)",
+      "Bash(curl -s -o /dev/null -w \"%{http_code}\\\\n\" \"http://localhost:3000/tutorials/kotlin-interview/01-kotlin-basics\")",
+      "Bash(curl -s -o /dev/null -w \"kotlin-interview/01-language-fundamentals  %{http_code}\\\\n\" \"http://localhost:3000/tutorials/kotlin-interview/01-language-fundamentals\")",
+      "Bash(curl -s \"http://localhost:3000/tutorials/flutter-interview/02-widgets-and-ui\" -o /tmp/f.html)",
+      "Bash(awk '{print length\": \"$0}')",
+      "Bash(sed -n '/\\\\.tutorial-layout {/,/^}/p' .next/static/css/app/tutorials/[category]/layout.css)",
+      "Bash(sed -n '/^\\\\.tutorial-main {/,/^}/p' .next/static/css/app/tutorials/[category]/layout.css)",
+      "Bash(curl -s \"http://localhost:3000/tutorials/android-interview/01-core-components\" -o /tmp/w.html)",
+      "Bash(curl -s \"http://localhost:3000/tutorials/android-interview/01-core-components\" -o /tmp/pg.html)",
+      "Bash(echo \"--- link anchors ---\" && grep -oE '<a [^>]*sidebar-link[^>]*>[^<]+' /tmp/pg.html | sed -E 's/.*>//' && echo && echo \"--- css hrefs ---\" && grep -oE 'href=\"/_next/static/css/[^\"]+\"' /tmp/pg.html | sort -u)",
+      "Bash(curl -s \"http://localhost:3000/_next/static/css/app/layout.css?v=1793090815309\")",
+      "Bash(curl -s \"http://localhost:3000/_next/static/css/app/tutorials/%5Bcategory%5D/layout.css?v=1793090815309\")"
+    ],
+    "additionalDirectories": [
+      "D:\\AB\\Tutorial\\.next\\static\\css\\app\\tutorials\\[category]"
+    ]
+  }
+}

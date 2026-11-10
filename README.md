@@ -1,30 +1,11 @@
 # TechMastery - Coding Practice & Tutorials
 
-This is a modern learning platform built with a Client-Server architecture. The project is split into two parts: a **Next.js Frontend** and an **Express.js Backend API**.
+This is a modern learning platform built with **Next.js**. The project uses Next.js Server Components to read Markdown files dynamically from the local file system.
 
-To run the entire project successfully, you must start **both** servers. Always start the Backend first.
-
-## 1. Start the Backend (API Server)
-The backend is responsible for reading the markdown content and serving it dynamically to the frontend. It runs on **Port 3005**.
+## 1. Start the Application (Next.js)
+The frontend provides the premium UI and fetches markdown content directly using `gray-matter`. It runs on **Port 3000**.
 
 Open a terminal and run the following commands:
-
-```bash
-# Navigate to the server folder
-cd server
-
-# Install dependencies (only needed the first time)
-npm install
-
-# Start the backend server
-node index.js
-```
-*You should see the message: `Tutorials Content Backend API is running on http://localhost:3005`*
-
-## 2. Start the Frontend (Next.js App)
-The frontend provides the premium UI and fetches data from the backend. It runs on **Port 3000**.
-
-Open a **new, separate terminal tab** and run:
 
 ```bash
 # Ensure you are in the root directory (d:\AB\Tutorial)
@@ -38,8 +19,8 @@ npm run dev
 ```
 *You should see a message indicating it started on `http://localhost:3000`*
 
-## 3. View the App
-Once both servers are running, open your web browser and navigate to:
+## 2. View the App
+Once the server is running, open your web browser and navigate to:
 **http://localhost:3000**
 
 ---
@@ -57,5 +38,5 @@ taskkill /F /IM node.exe
 # 2. Delete the corrupted Next.js cache folder
 Remove-Item -Path d:\AB\Tutorial\.next -Recurse -Force
 
-# 3. You can now start the Backend and Frontend normally again!
+# 3. You can now start the Application normally again!
 ```

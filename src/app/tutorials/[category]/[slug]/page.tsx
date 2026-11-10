@@ -40,7 +40,7 @@ export default async function TutorialPage({ params }: { params: { category: str
   };
   
   return (
-    <article className="tutorial-content glass-panel" style={{ padding: '3rem 4rem', maxWidth: '1000px', margin: '0 auto', borderRadius: '24px' }}>
+    <article className="tutorial-content glass-panel" style={{ padding: '2.5rem 3rem', borderRadius: '24px' }}>
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
