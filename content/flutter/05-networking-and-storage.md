@@ -1,476 +1,404 @@
 ---
 title: "Module 5: Networking, APIs & Storage"
-description: "Dio with interceptors and typed error handling, JSON serialization, the repository pattern, SharedPreferences, secure storage and local databases."
+description: "Fetch data over HTTP, turn JSON into typed models, handle failures properly, and store data locally with SharedPreferences and Hive."
 ---
 
-Networking code is where apps crash in the field. The happy path is ten lines; everything that matters is the other ninety — timeouts, token refresh, malformed payloads, offline, and the cache that decides whether your app opens instantly or shows a spinner.
+Your screens need data. This module covers getting it from a server, converting it into Dart objects you can trust, handling the many ways that goes wrong, and keeping a copy on the device.
 
-This module builds a layered data stack: **models** (dumb data) → **data source** (HTTP and local) → **repository** (the decision layer) → **providers** (what the UI watches).
+**How this module is organised:**
+
+- **Part 1 is for beginners.** Making a request and parsing JSON.
+- **Part 2 is intermediate.** Dio, typed errors, and the repository pattern.
+- **Part 3 is advanced.** Interceptors, token refresh, and local databases.
 
 ---
 
-## Part 1: Models and JSON Serialization
+## Part 1 — Beginner: HTTP and JSON
 
-### 5.1 Writing Models That Survive Bad Payloads
+### 5.1 Making a Request
 
-**What.** A model converts untyped `Map<String, dynamic>` into a typed Dart object. The conversion is where you decide what happens when the server sends something unexpected.
+The `http` package is the simplest way to start:
 
-**Manual parsing** is fine for small models and makes the failure behaviour explicit:
+```yaml
+dependencies:
+  http: ^1.2.0
+```
+
+```dart
+import 'dart:convert';
+import 'package:http/http.dart' as http;
+
+Future<List<dynamic>> fetchOrders() async {
+  final response = await http.get(
+    Uri.parse('https://api.example.com/orders'),
+  );
+
+  // Always check the status. A 404 still returns a response object,
+  // and its body will not be the JSON you expect.
+  if (response.statusCode != 200) {
+    throw Exception('Request failed: ${response.statusCode}');
+  }
+
+  return jsonDecode(response.body) as List<dynamic>;
+}
+```
+
+### 5.2 Turning JSON Into Objects
+
+`jsonDecode` gives you `Map<String, dynamic>` — untyped, and a source of runtime crashes. Convert it to a real class immediately.
 
 ```dart
 class Order {
   const Order({
     required this.id,
-    required this.status,
     required this.total,
-    required this.placedAt,
-    this.trackingUrl,
+    required this.createdAt,
   });
 
   final String id;
-  final OrderStatus status;
-  final Money total;
-  final DateTime placedAt;
-  final String? trackingUrl;
+  final double total;
+  final DateTime createdAt;
 
   factory Order.fromJson(Map<String, dynamic> json) {
-    // A map pattern validates the SHAPE and the TYPES in one step.
-    // If anything is missing or the wrong type, we throw a FormatException
-    // with a useful message instead of a bare "type 'Null' is not a subtype".
-    if (json
-        case {
-          'id': final String id,
-          'status': final String status,
-          'total_minor': final int totalMinor,
-          'currency': final String currency,
-          'placed_at': final String placedAt,
-        }) {
-      return Order(
-        id: id,
-        status: OrderStatus.fromWire(status),
-        total: Money(totalMinor, currency),
-        // Never trust a date string — parse defensively.
-        placedAt: DateTime.tryParse(placedAt)?.toLocal() ??
-            (throw FormatException('Bad placed_at: $placedAt')),
-        // Optional fields use `as ...?` so a missing key is simply null.
-        trackingUrl: json['tracking_url'] as String?,
-      );
-    }
-    throw FormatException('Malformed order payload: $json');
+    return Order(
+      id: json['id'] as String,
+      // JSON numbers may arrive as int or double. num handles both.
+      total: (json['total'] as num).toDouble(),
+      createdAt: DateTime.parse(json['created_at'] as String),
+    );
   }
 
   Map<String, dynamic> toJson() => {
         'id': id,
-        'status': status.name,
-        'total_minor': total.amountMinor,
-        'currency': total.currency,
-        'placed_at': placedAt.toUtc().toIso8601String(),
-        if (trackingUrl != null) 'tracking_url': trackingUrl,
+        'total': total,
+        'created_at': createdAt.toIso8601String(),
       };
-
-  Order copyWith({OrderStatus? status, String? trackingUrl}) => Order(
-        id: id,
-        status: status ?? this.status,
-        total: total,
-        placedAt: placedAt,
-        trackingUrl: trackingUrl ?? this.trackingUrl,
-      );
 }
 ```
 
-**Code generation** is the production answer once you have more than a handful of models. Add `json_serializable` and `build_runner`, then:
+Parsing a list:
 
 ```dart
-part 'order.g.dart';
+final decoded = jsonDecode(response.body) as List<dynamic>;
+final orders = decoded
+    .map((item) => Order.fromJson(item as Map<String, dynamic>))
+    .toList();
+```
 
-@JsonSerializable(fieldRename: FieldRename.snake)   // id → id, placedAt → placed_at
-class Order {
-  const Order({required this.id, required this.placedAt});
+### 5.3 Surviving a Bad Payload
 
-  final String id;
-  final DateTime placedAt;
+Real APIs send nulls where you expected values, strings where you expected numbers, and fields that disappear without warning. A parser that assumes perfection crashes for real users.
 
-  factory Order.fromJson(Map<String, dynamic> json) => _$OrderFromJson(json);
-  Map<String, dynamic> toJson() => _$OrderToJson(this);
+```dart
+factory Order.fromJson(Map<String, dynamic> json) {
+  return Order(
+    // Fall back rather than crash on a missing id.
+    id: json['id'] as String? ?? '',
+
+    // num.tryParse handles the server sending "12.50" as a string.
+    total: switch (json['total']) {
+      final num n => n.toDouble(),
+      final String s => double.tryParse(s) ?? 0,
+      _ => 0,
+    },
+
+    // tryParse returns null instead of throwing on a malformed date.
+    createdAt: DateTime.tryParse(json['created_at'] as String? ?? '') ??
+        DateTime.fromMillisecondsSinceEpoch(0),
+  );
 }
 ```
 
-Run `dart run build_runner build --delete-conflicting-outputs` to generate. Pairing it with **`freezed`** additionally generates `copyWith`, `==`, `hashCode` and `toString`, which removes the hand-written boilerplate from Module 1 entirely.
+#### Common mistakes
 
-#### Pitfalls and best practices
-
-- **Parse JSON off the UI thread when payloads are large.** `jsonDecode` on a 2 MB response blocks the frame. Wrap it: `final orders = await compute(_parseOrders, responseBody);` — `compute` spawns an isolate, and the function must be top-level or static.
-- **Store dates in UTC, display in local.** `toUtc().toIso8601String()` on the way out, `.toLocal()` on the way in. Mixing them produces bugs that only appear for users in other time zones.
-- **Never use `double` for money.** Minor units as `int`, as in Module 1.
-- **A missing optional field and an explicit `null` should behave identically.** `json['x'] as String?` handles both; `json['x']! as String` handles neither.
+- **Letting `Map<String, dynamic>` reach your widgets.** Every typo then becomes a runtime crash, and a server change ripples through your whole UI. Parse at the boundary, once.
+- **Using `as` where the type is not guaranteed.** `json['total'] as double` throws when the server sends `12` instead of `12.0`. Use `num` and convert.
+- **Writing `fromJson` by hand in a large app.** It is fine for a few models and tedious for fifty. `json_serializable` or `freezed` generate it for you.
 
 ---
 
-## Part 2: HTTP with Dio
+## Part 2 — Intermediate: Dio and Repositories
 
-### 5.2 Why Dio
+### 5.4 Why Dio
 
-The `http` package is a fine, minimal client. **Dio** is the production choice because it provides the three things every real app needs and `http` leaves to you: **interceptors** (auth, logging, retry), **first-class timeouts and cancellation**, and **structured errors** (`DioException` with a `type`).
+`http` is fine for simple cases. For a real app you want interceptors, timeouts, cancellation and structured errors built in. Dio provides all of them.
 
-### 5.3 A Typed Failure Model
-
-Before any networking code, define what failure *means* to your app. Mapping every transport error into a small, sealed domain vocabulary is what lets the UI show a useful message instead of "Exception: DioException [bad response]".
+```yaml
+dependencies:
+  dio: ^5.4.0
+```
 
 ```dart
-sealed class AppFailure implements Exception {
-  const AppFailure(this.message);
+final dio = Dio(
+  BaseOptions(
+    baseUrl: 'https://api.example.com',
+    // Without timeouts, a dead network leaves requests hanging forever
+    // and your spinner spins indefinitely.
+    connectTimeout: const Duration(seconds: 10),
+    receiveTimeout: const Duration(seconds: 15),
+    headers: {'Accept': 'application/json'},
+  ),
+);
+
+final response = await dio.get<List<dynamic>>('/orders');
+```
+
+Dio decodes JSON for you and throws a `DioException` on a non-2xx status, so the status check is handled.
+
+### 5.5 Typed Failures
+
+Throwing raw exceptions pushes the problem to every caller, who then writes a generic "Something went wrong". Convert failures into types your UI can respond to intelligently.
+
+```dart
+sealed class Failure {
+  const Failure(this.message);
   final String message;
 }
 
-final class NetworkFailure extends AppFailure {
-  const NetworkFailure() : super('No internet connection.');
+class NetworkFailure extends Failure {
+  const NetworkFailure() : super('No internet connection');
 }
 
-final class TimeoutFailure extends AppFailure {
-  const TimeoutFailure() : super('The server took too long to respond.');
-}
-
-final class UnauthorizedFailure extends AppFailure {
-  const UnauthorizedFailure() : super('Your session expired. Please sign in.');
-}
-
-final class ServerFailure extends AppFailure {
-  const ServerFailure(this.statusCode, super.message);
+class ServerFailure extends Failure {
+  const ServerFailure(this.statusCode) : super('Server error ($statusCode)');
   final int statusCode;
 }
 
-final class ParseFailure extends AppFailure {
-  const ParseFailure() : super('The server sent an unexpected response.');
+class UnauthorizedFailure extends Failure {
+  const UnauthorizedFailure() : super('Please sign in again');
+}
+
+class ParseFailure extends Failure {
+  const ParseFailure() : super('Unexpected response from server');
 }
 ```
 
-### 5.4 Configuring Dio with Interceptors
+Map Dio's exceptions onto them in one place:
 
 ```dart
-Dio createDio({required String baseUrl, required TokenStore tokens}) {
-  final dio = Dio(
-    BaseOptions(
-      baseUrl: baseUrl,
-      // These three are distinct. All of them must be set.
-      connectTimeout: const Duration(seconds: 10),   // establishing the socket
-      receiveTimeout: const Duration(seconds: 20),   // between received bytes
-      sendTimeout: const Duration(seconds: 20),      // uploading the body
-      headers: {'Accept': 'application/json'},
-      // Treat only 2xx as success; everything else becomes a DioException
-      // we can map centrally, rather than being checked at each call site.
-      validateStatus: (status) => status != null && status >= 200 && status < 300,
-    ),
-  );
+Failure mapDioException(DioException e) {
+  return switch (e.type) {
+    DioExceptionType.connectionTimeout ||
+    DioExceptionType.receiveTimeout ||
+    DioExceptionType.connectionError =>
+      const NetworkFailure(),
 
-  dio.interceptors.addAll([
-    _AuthInterceptor(dio: dio, tokens: tokens),
-    // Keep logging out of release builds — it leaks tokens into logcat.
-    if (kDebugMode)
-      LogInterceptor(requestBody: true, responseBody: true, logPrint: debugPrint),
-  ]);
+    DioExceptionType.badResponse => switch (e.response?.statusCode) {
+        401 || 403 => const UnauthorizedFailure(),
+        final code? => ServerFailure(code),
+        _ => const ServerFailure(0),
+      },
 
-  return dio;
-}
-
-/// Attaches the access token, and transparently refreshes it on a 401.
-class _AuthInterceptor extends QueuedInterceptor {
-  _AuthInterceptor({required this.dio, required this.tokens});
-
-  final Dio dio;
-  final TokenStore tokens;
-
-  @override
-  Future<void> onRequest(
-    RequestOptions options,
-    RequestInterceptorHandler handler,
-  ) async {
-    final token = await tokens.accessToken;
-    if (token != null) {
-      options.headers['Authorization'] = 'Bearer $token';
-    }
-    handler.next(options);
-  }
-
-  @override
-  Future<void> onError(
-    DioException err,
-    ErrorInterceptorHandler handler,
-  ) async {
-    // Only attempt refresh once per request — the `_retried` flag stops
-    // an infinite loop when the refresh endpoint itself returns 401.
-    final isAuthError = err.response?.statusCode == 401;
-    final alreadyRetried = err.requestOptions.extra['_retried'] == true;
-
-    if (!isAuthError || alreadyRetried) {
-      return handler.next(err);
-    }
-
-    try {
-      await tokens.refresh();
-    } catch (_) {
-      await tokens.clear();
-      return handler.next(err);     // refresh failed: surface the 401
-    }
-
-    // Replay the original request with the new token.
-    final options = err.requestOptions..extra['_retried'] = true;
-    options.headers['Authorization'] = 'Bearer ${await tokens.accessToken}';
-
-    try {
-      final response = await dio.fetch<dynamic>(options);
-      handler.resolve(response);    // the caller never sees the 401
-    } on DioException catch (e) {
-      handler.next(e);
-    }
-  }
+    _ => const ServerFailure(0),
+  };
 }
 ```
 
-**`QueuedInterceptor` rather than `Interceptor` is deliberate.** It processes requests one at a time, so when five parallel requests all hit a 401, only the first triggers a refresh and the rest wait for it — instead of five simultaneous refresh calls racing each other and invalidating one another's tokens.
+Now the UI can offer retry for a network failure, sign the user out on 401, and show a message otherwise — instead of one unhelpful string for everything.
 
-### 5.5 The Remote Data Source
+### 5.6 The Repository
 
-```dart
-class OrderRemoteDataSource {
-  const OrderRemoteDataSource(this._dio);
-
-  final Dio _dio;
-
-  Future<List<Order>> fetchOrders({
-    required String customerId,
-    CancelToken? cancelToken,
-  }) async {
-    try {
-      final response = await _dio.get<Map<String, dynamic>>(
-        '/orders',
-        queryParameters: {'customer_id': customerId},
-        // A CancelToken lets you abort in-flight requests — essential for
-        // search-as-you-type and for cancelling when a screen is disposed.
-        cancelToken: cancelToken,
-      );
-
-      final data = response.data?['orders'] as List<dynamic>?;
-      if (data == null) throw const ParseFailure();
-
-      return data
-          .cast<Map<String, dynamic>>()
-          .map(Order.fromJson)
-          .toList(growable: false);
-    } on DioException catch (e) {
-      throw _mapDioException(e);
-    } on FormatException {
-      throw const ParseFailure();
-    } on TypeError {
-      // Thrown by a bad `as` cast — still a parsing problem to the user.
-      throw const ParseFailure();
-    }
-  }
-}
-
-/// One place that translates transport errors into domain failures.
-AppFailure _mapDioException(DioException e) => switch (e.type) {
-      DioExceptionType.connectionTimeout ||
-      DioExceptionType.sendTimeout ||
-      DioExceptionType.receiveTimeout =>
-        const TimeoutFailure(),
-      DioExceptionType.connectionError => const NetworkFailure(),
-      DioExceptionType.badResponse => switch (e.response?.statusCode) {
-          401 || 403 => const UnauthorizedFailure(),
-          final int code => ServerFailure(
-              code,
-              // Prefer the server's own message when it sends one.
-              (e.response?.data is Map
-                      ? (e.response!.data as Map)['message'] as String?
-                      : null) ??
-                  'Request failed ($code).',
-            ),
-          null => const ServerFailure(0, 'Request failed.'),
-        },
-      DioExceptionType.cancel => const ServerFailure(0, 'Request cancelled.'),
-      _ => const ServerFailure(0, 'Something went wrong.'),
-    };
-```
-
-#### Pitfalls and best practices
-
-- **Set all three timeouts.** A `connectTimeout` alone will not save you from a server that accepts the connection and then stalls forever.
-- **Cancel in-flight requests on dispose.** Hold a `CancelToken`, call `token.cancel()` in `dispose` or `ref.onDispose`. Without it, a user swiping through screens accumulates orphaned requests, each holding a response buffer.
-- **Never log request or response bodies in release.** `LogInterceptor` will happily print bearer tokens, and on Android those go to logcat where any app with the right permission can read them.
-- **Map errors once, at the data source boundary.** If `DioException` reaches your widgets, your UI layer now depends on your HTTP client, and swapping it means touching every screen.
-
----
-
-## Part 3: The Repository Layer
-
-**What.** A repository decides *where* data comes from — network, cache, or both — and is the only layer the rest of the app talks to. It is what makes offline support and instant-open caching possible without the UI knowing anything about it.
+A repository is the single place your app asks for a kind of data. It hides whether the answer came from the network or the cache.
 
 ```dart
 class OrderRepository {
-  OrderRepository({
-    required OrderRemoteDataSource remote,
-    required OrderLocalDataSource local,
-  })  : _remote = remote,
-        _local = local;
+  OrderRepository({required this.remote, required this.local});
 
-  final OrderRemoteDataSource _remote;
-  final OrderLocalDataSource _local;
+  final OrderRemoteDataSource remote;
+  final OrderLocalDataSource local;
 
-  /// Stale-while-revalidate: emit the cache immediately so the screen
-  /// paints with content, then emit fresh data when it arrives.
-  /// Returning a Stream (rather than a Future) is what makes this possible.
-  Stream<List<Order>> watchOrders(String customerId) async* {
-    final cached = await _local.getOrders(customerId);
-    if (cached.isNotEmpty) yield cached;
+  Future<List<Order>> getOrders({bool forceRefresh = false}) async {
+    if (!forceRefresh) {
+      final cached = await local.getOrders();
+      if (cached.isNotEmpty) return cached;
+    }
 
     try {
-      final fresh = await _remote.fetchOrders(customerId: customerId);
-      await _local.saveOrders(customerId, fresh);
-      yield fresh;
-    } on AppFailure {
-      // Offline with a usable cache is a success, not an error.
-      if (cached.isEmpty) rethrow;
+      final fresh = await remote.fetchOrders();
+      await local.saveOrders(fresh);     // keep the cache current
+      return fresh;
+    } on DioException catch (e) {
+      // Offline but with a cache: showing stale data beats an error screen.
+      final cached = await local.getOrders();
+      if (cached.isNotEmpty) return cached;
+      throw mapDioException(e);
     }
   }
 }
 ```
+
+**The rule that makes this worth doing:** your widgets and notifiers depend on `OrderRepository`, never on Dio. Swap the API for a different backend and nothing above the repository changes. Tests pass a fake repository with no network at all.
 
 ---
 
-## Part 4: Local Storage
+## Part 3 — Advanced: Interceptors and Local Databases
 
-Choosing storage is mostly about matching the tool to the shape of the data.
+### 5.7 Interceptors
 
-- **`shared_preferences`** — a few primitive key/value pairs: theme mode, onboarding seen, last tab. Backed by `SharedPreferences` on Android and `NSUserDefaults` on iOS. Not encrypted, not for large data, and the whole file is loaded into memory.
-- **`flutter_secure_storage`** — anything sensitive: tokens, API keys, PINs. Backed by the Android Keystore and the iOS Keychain. Slower per read, so cache the value in memory for the session.
-- **A local database** — structured collections you query, sort or watch: cached orders, messages, offline queues. **Hive** is the simplest (a fast, pure-Dart key/value and object store with no native dependency), while **Drift** is the right choice when you need real relational queries, joins and migrations over SQLite.
-- **The file system** (`path_provider`) — images, downloads, exports. Note the distinction: `getApplicationDocumentsDirectory()` is backed up and persists; `getTemporaryDirectory()` can be cleared by the OS at any time.
-
-### 5.6 SharedPreferences Behind an Interface
-
-Never let `SharedPreferences` leak into your widgets. Wrapping it keeps the call sites typed and the implementation swappable.
+An interceptor runs on every request or response. Use them for concerns that apply everywhere.
 
 ```dart
-class SettingsStore {
-  SettingsStore(this._prefs);
-
-  final SharedPreferences _prefs;
-
-  static const _kThemeMode = 'theme_mode';
-  static const _kOnboarded = 'onboarded';
-
-  ThemeMode get themeMode => switch (_prefs.getString(_kThemeMode)) {
-        'light' => ThemeMode.light,
-        'dark' => ThemeMode.dark,
-        _ => ThemeMode.system,
-      };
-
-  // Writes are async: they return once the value has hit disk.
-  Future<void> setThemeMode(ThemeMode mode) =>
-      _prefs.setString(_kThemeMode, mode.name);
-
-  bool get hasOnboarded => _prefs.getBool(_kOnboarded) ?? false;
-  Future<void> setOnboarded() => _prefs.setBool(_kOnboarded, true);
-}
-
-/// Initialise once at startup so reads can be synchronous afterwards.
-final settingsStoreProvider = Provider<SettingsStore>((ref) {
-  throw UnimplementedError('Override in main() after SharedPreferences loads');
-});
-
-Future<void> main() async {
-  WidgetsFlutterBinding.ensureInitialized();   // required before plugin use
-  final prefs = await SharedPreferences.getInstance();
-
-  runApp(
-    ProviderScope(
-      // Overriding a throwing provider is the idiomatic Riverpod way to
-      // inject something that can only be created asynchronously.
-      overrides: [settingsStoreProvider.overrideWithValue(SettingsStore(prefs))],
-      child: const MyApp(),
-    ),
-  );
-}
+dio.interceptors.add(
+  InterceptorsWrapper(
+    onRequest: (options, handler) async {
+      final token = await tokenStorage.read();
+      if (token != null) {
+        options.headers['Authorization'] = 'Bearer $token';
+      }
+      handler.next(options);          // continue the chain
+    },
+    onError: (error, handler) {
+      logger.warning('Request failed: ${error.requestOptions.path}');
+      handler.next(error);
+    },
+  ),
+);
 ```
 
-### 5.7 A Local Database with Hive
+**Token refresh** is the case worth getting right. If ten requests fail with a 401 at once, a naive implementation fires ten refresh calls — and nine of them fail because the first one rotated the token.
+
+`QueuedInterceptor` processes one at a time, which solves it:
 
 ```dart
-class OrderLocalDataSource {
-  static const _boxName = 'orders_cache';
+class AuthInterceptor extends QueuedInterceptor {
+  AuthInterceptor(this._dio, this._tokenStorage);
 
-  Future<Box<String>> get _box async =>
-      Hive.isBoxOpen(_boxName) ? Hive.box<String>(_boxName)
-                              : await Hive.openBox<String>(_boxName);
+  final Dio _dio;
+  final TokenStorage _tokenStorage;
 
-  /// Storing JSON strings keeps the cache schema-free, which means a model
-  /// change cannot corrupt the box — worst case, a stale entry fails to
-  /// parse and is discarded. Hive TypeAdapters are faster but require
-  /// migration discipline when fields change.
-  Future<void> saveOrders(String customerId, List<Order> orders) async {
-    final box = await _box;
-    await box.put(
-      customerId,
-      jsonEncode({
-        'cached_at': DateTime.now().toUtc().toIso8601String(),
-        'orders': orders.map((o) => o.toJson()).toList(),
-      }),
-    );
-  }
+  @override
+  void onError(DioException err, ErrorInterceptorHandler handler) async {
+    if (err.response?.statusCode != 401) return handler.next(err);
 
-  Future<List<Order>> getOrders(
-    String customerId, {
-    Duration maxAge = const Duration(hours: 6),
-  }) async {
-    final box = await _box;
-    final raw = box.get(customerId);
-    if (raw == null) return const [];
-
+    // Because this is queued, the second failing request waits here and
+    // then finds the already-refreshed token.
     try {
-      final decoded = jsonDecode(raw) as Map<String, dynamic>;
-      final cachedAt = DateTime.parse(decoded['cached_at'] as String);
+      final refreshed = await _tokenStorage.refresh();
+      if (refreshed == null) return handler.next(err);
 
-      // Expire stale entries rather than serving data from last week.
-      if (DateTime.now().toUtc().difference(cachedAt) > maxAge) {
-        await box.delete(customerId);
-        return const [];
-      }
-
-      return (decoded['orders'] as List<dynamic>)
-          .cast<Map<String, dynamic>>()
-          .map(Order.fromJson)
-          .toList();
+      // Retry the original request with the new token.
+      final options = err.requestOptions;
+      options.headers['Authorization'] = 'Bearer $refreshed';
+      final response = await _dio.fetch(options);
+      handler.resolve(response);
     } catch (_) {
-      // A corrupt or outdated entry is never worth crashing over.
-      await box.delete(customerId);
-      return const [];
+      await _tokenStorage.clear();
+      handler.next(err);
     }
   }
 }
+```
 
-Future<void> initStorage() async {
-  await Hive.initFlutter();     // picks the right directory on every platform
+**Never log request or response bodies in a release build.** Tokens and personal data end up in device logs:
+
+```dart
+if (kDebugMode) {
+  dio.interceptors.add(LogInterceptor(responseBody: true));
 }
 ```
 
-#### Pitfalls and best practices
+### 5.8 SharedPreferences
 
-- **Always version your cache and handle parse failures by deleting the entry.** A shipped model change that breaks deserialisation will otherwise crash every returning user on launch — and they cannot fix it without reinstalling.
-- **Give every cache entry a TTL.** A cache with no expiry is a bug report waiting to be filed as "the app shows old prices".
-- **`WidgetsFlutterBinding.ensureInitialized()` before any plugin call in `main`.** Without it, platform channels are not ready and the call fails.
-- **Never put tokens in `SharedPreferences`.** On a rooted or jailbroken device they are plain text. Use secure storage.
-- **Do not open and close boxes per operation.** Open once at startup, keep the handle. Opening a box reads and deserialises the whole file.
-- **Migrate deliberately.** Keep a `schema_version` key; on launch, compare it, and clear or transform caches when it changes. This is the cheapest insurance in mobile development.
+For small values — a theme choice, a flag, the last selected tab — `SharedPreferences` is enough.
+
+Put it behind an interface so your code does not depend on it directly:
+
+```dart
+abstract interface class SettingsStore {
+  Future<bool> isDarkMode();
+  Future<void> setDarkMode(bool value);
+}
+
+class SharedPrefsSettingsStore implements SettingsStore {
+  SharedPrefsSettingsStore(this._prefs);
+
+  final SharedPreferences _prefs;
+  static const _darkModeKey = 'dark_mode';
+
+  @override
+  Future<bool> isDarkMode() async => _prefs.getBool(_darkModeKey) ?? false;
+
+  @override
+  Future<void> setDarkMode(bool value) async =>
+      _prefs.setBool(_darkModeKey, value);
+}
+```
+
+The interface means tests use an in-memory fake, with no plugin and no device.
+
+**Never store tokens or passwords here.** It is plain text, readable on a rooted device. Use `flutter_secure_storage`, which is backed by the iOS Keychain and Android Keystore.
+
+### 5.9 Hive
+
+For structured local data — a cache of orders, offline records — you want a database. Hive is fast, pure Dart, and needs no native setup.
+
+```dart
+@HiveType(typeId: 0)
+class OrderEntity extends HiveObject {
+  OrderEntity({required this.id, required this.total});
+
+  @HiveField(0)
+  final String id;
+
+  @HiveField(1)
+  final double total;
+}
+```
+
+```dart
+Future<void> initStorage() async {
+  await Hive.initFlutter();
+  Hive.registerAdapter(OrderEntityAdapter());   // generated
+  await Hive.openBox<OrderEntity>('orders');
+}
+
+class HiveOrderLocalDataSource implements OrderLocalDataSource {
+  final _box = Hive.box<OrderEntity>('orders');
+
+  @override
+  Future<List<Order>> getOrders() async =>
+      _box.values.map((e) => e.toDomain()).toList();
+
+  @override
+  Future<void> saveOrders(List<Order> orders) async {
+    await _box.clear();
+    await _box.putAll({for (final o in orders) o.id: o.toEntity()});
+  }
+
+  // watch() emits on every change, which pairs well with StreamProvider.
+  Stream<List<Order>> watchOrders() =>
+      _box.watch().map((_) => _box.values.map((e) => e.toDomain()).toList());
+}
+```
+
+#### Common mistakes
+
+- **Never change or reuse a `@HiveField` number.** The number is how stored data is matched to a field. Reusing one makes old records decode into the wrong field, silently. Only ever add new numbers.
+- **Storing your domain model directly.** Keep a separate entity class for storage. Otherwise a change to your app model breaks every record already on disk.
+- **Opening boxes lazily all over the app.** Open them once at startup, before `runApp`, so no screen has to handle a not-yet-open box.
+
+**If you need real SQL** — joins, complex queries, migrations — use `drift` instead. It is type-safe, generates code from your schema, and verifies queries at compile time.
 
 ---
 
 ## Module 5 Recap
 
-- **Parse defensively.** Map patterns validate shape and type together; large payloads belong in `compute`.
-- **Dio's interceptors are the point** — auth refresh with `QueuedInterceptor`, logging in debug only.
-- **Map transport errors into a sealed domain failure type once**, at the data source boundary.
-- **Set all three timeouts and cancel on dispose.**
-- **The repository decides network vs cache**; stale-while-revalidate via a `Stream` makes apps feel instant.
-- **Match storage to data:** preferences for primitives, secure storage for secrets, Hive or Drift for collections, the file system for blobs.
-- **Every cache needs a TTL, a version, and a safe failure mode.**
+**The basics:**
 
-**Next up — Module 6: Animations & UI Polish**, where the data finally arrives on screen with some grace.
+- Check the status code; a failed request still returns a response.
+- Parse JSON into typed classes at the boundary, never in widgets.
+- Assume the payload is imperfect: use `num`, `tryParse` and fallbacks.
+
+**Structure:**
+
+- Dio for timeouts, interceptors and structured errors.
+- Map exceptions to a sealed `Failure` type so the UI can respond intelligently.
+- A repository hides where data came from; everything above depends on it, not Dio.
+
+**Going deeper:**
+
+- `QueuedInterceptor` for token refresh, so concurrent 401s refresh once.
+- Never log bodies in release; never put tokens in `SharedPreferences`.
+- Hive for local storage, with separate entity classes and stable field numbers.
+
+**Next up — Module 6: Animations & UI Polish**, where the app starts to feel finished.

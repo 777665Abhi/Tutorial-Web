@@ -1,217 +1,241 @@
 ---
 title: "Module 6: Animations & UI Polish"
-description: "Implicit animations, AnimationController and explicit animations, staggered sequences, Hero transitions, and CustomPainter with the Canvas API."
+description: "Start with one-line implicit animations, move to AnimationController and Hero transitions, then draw custom graphics with CustomPainter."
 ---
 
-Animation in Flutter is not a special subsystem bolted on the side. An animation is just a value that changes every frame, and a widget that rebuilds with it. Once you see it that way, the API stops looking like a grab bag and starts looking like a hierarchy: implicit animations for the common 90%, explicit controllers when you need to own the timeline, and `CustomPainter` when no widget will do.
+Animation is what separates an app that works from an app that feels good. Flutter makes the easy cases genuinely easy — often a single widget — and gives you full control when you need it.
+
+**How this module is organised:**
+
+- **Part 1 is for beginners.** Implicit animations, which need no setup at all.
+- **Part 2 is intermediate.** `AnimationController` for animations you drive yourself, and `Hero` transitions.
+- **Part 3 is advanced.** Staggered sequences and custom painting.
 
 ---
 
-## Part 1: Implicit Animations
+## Part 1 — Beginner: Implicit Animations
 
-### 6.1 The `Animated*` Family
+### 6.1 The Animated Widgets
 
-**What.** Implicitly animated widgets take a target value and a duration. When the value changes, they interpolate from the old one to the new one automatically. No controller, no `dispose`, no `setState` per frame.
-
-**When.** Whenever a property changes in response to state and you want it to move rather than jump. This should be your default — reaching for an `AnimationController` to fade a widget is over-engineering.
+An **implicit animation** is one you get for free: change a value, and the widget animates to the new one. There is no controller and nothing to dispose.
 
 ```dart
-class ExpandableCard extends StatefulWidget {
-  const ExpandableCard({super.key, required this.order});
-
-  final Order order;
+class ExpandingCard extends StatefulWidget {
+  const ExpandingCard({super.key});
 
   @override
-  State<ExpandableCard> createState() => _ExpandableCardState();
+  State<ExpandingCard> createState() => _ExpandingCardState();
 }
 
-class _ExpandableCardState extends State<ExpandableCard> {
+class _ExpandingCardState extends State<ExpandingCard> {
   bool _expanded = false;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-
     return GestureDetector(
       onTap: () => setState(() => _expanded = !_expanded),
       child: AnimatedContainer(
-        // Every property below animates when it changes. No controller needed.
-        duration: const Duration(milliseconds: 250),
-        // The curve is what separates "animated" from "well animated".
-        // easeOutCubic decelerates into place and feels natural for expansion.
-        curve: Curves.easeOutCubic,
-        padding: EdgeInsets.all(_expanded ? 24 : 16),
+        // Change any of these values and the widget glides to the new one.
+        duration: const Duration(milliseconds: 300),
+        curve: Curves.easeInOut,
+        height: _expanded ? 300 : 120,
         decoration: BoxDecoration(
-          color: _expanded ? theme.colorScheme.surfaceContainerHigh
-                           : theme.colorScheme.surface,
-          borderRadius: BorderRadius.circular(_expanded ? 20 : 12),
-          boxShadow: [
-            BoxShadow(
-              blurRadius: _expanded ? 16 : 4,
-              color: Colors.black.withValues(alpha: _expanded ? 0.15 : 0.05),
-            ),
-          ],
+          color: _expanded ? Colors.blue.shade50 : Colors.white,
+          borderRadius: BorderRadius.circular(_expanded ? 24 : 12),
         ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(widget.order.id, style: theme.textTheme.titleMedium),
-
-            // AnimatedSize smoothly animates the SIZE CHANGE caused by
-            // a child appearing or disappearing.
-            AnimatedSize(
-              duration: const Duration(milliseconds: 250),
-              curve: Curves.easeOutCubic,
-              alignment: Alignment.topCenter,
-              child: _expanded
-                  ? OrderBreakdown(order: widget.order)
-                  : const SizedBox(width: double.infinity),
-            ),
-          ],
-        ),
+        child: const Text('Tap me'),
       ),
     );
   }
 }
 ```
 
-**The rest of the family, and what each is for:**
+That is the whole pattern. The family includes:
 
-- `AnimatedOpacity` — fade in or out. Note it keeps the child in the tree and laid out at opacity 0; use `Visibility` or a conditional if you need it gone.
-- `AnimatedAlign`, `AnimatedPadding`, `AnimatedPositioned` — single-property versions, cheaper than `AnimatedContainer` when you only need one.
-- `AnimatedSwitcher` — cross-fades between two *different* children.
-- `AnimatedDefaultTextStyle` — animates text style changes.
-- `TweenAnimationBuilder` — the escape hatch: animate **any** value, including your own types, without a controller.
+- **`AnimatedContainer`** — size, colour, padding, decoration
+- **`AnimatedOpacity`** — fading in and out
+- **`AnimatedPositioned`** — moving within a `Stack`
+- **`AnimatedAlign`** — changing alignment
+- **`AnimatedSwitcher`** — swapping one child for another
+- **`AnimatedDefaultTextStyle`** — animating text appearance
+- **`TweenAnimationBuilder`** — animating any value you like
 
 ```dart
-/// AnimatedSwitcher: the child must have a DIFFERENT KEY for the switch
-/// to be detected. Same key means "same widget, updated" — no transition.
+// Fade between two widgets whenever the child changes.
 AnimatedSwitcher(
-  duration: const Duration(milliseconds: 300),
-  transitionBuilder: (child, animation) => FadeTransition(
-    opacity: animation,
-    child: ScaleTransition(scale: animation, child: child),
-  ),
+  duration: const Duration(milliseconds: 250),
   child: isLoading
+      // The key is what tells AnimatedSwitcher the child CHANGED.
+      // Without distinct keys it sees the same widget type and does nothing.
       ? const CircularProgressIndicator(key: ValueKey('loading'))
-      : Text('Done', key: const ValueKey('done')),
-)
-
-/// TweenAnimationBuilder: animate a count-up, a colour, anything.
-/// Changing the `end` value animates from the CURRENT value to the new one.
-TweenAnimationBuilder<double>(
-  tween: Tween(begin: 0, end: order.total.asDouble),
-  duration: const Duration(milliseconds: 600),
-  curve: Curves.easeOut,
-  builder: (context, value, _) => Text('₹${value.toStringAsFixed(2)}'),
+      : OrderList(key: const ValueKey('list'), orders: orders),
 )
 ```
 
-#### Pitfalls and best practices
+`TweenAnimationBuilder` animates anything, including values with no dedicated widget:
 
-- **`AnimatedContainer` does nothing on the first build.** It animates *changes*. If you want an entrance animation, either start from a different state and change it in a post-frame callback, or use `TweenAnimationBuilder`, which runs on mount.
-- **Pass the non-animating subtree through the `child` parameter.** Builders like `TweenAnimationBuilder` and `AnimatedBuilder` give you a `child` argument built **once** and handed to every frame. Putting an expensive subtree inside the builder body rebuilds it 60 times a second instead.
-- **Animating `Opacity` in a list is expensive.** It forces a save layer each frame. Prefer `FadeTransition` (which the framework optimises) or animate a colour's alpha instead.
+```dart
+TweenAnimationBuilder<double>(
+  tween: Tween(begin: 0, end: progress),
+  duration: const Duration(milliseconds: 400),
+  builder: (context, value, child) => LinearProgressIndicator(value: value),
+)
+```
+
+### 6.2 Curves
+
+A curve controls how the animation accelerates. The default, `Curves.linear`, looks mechanical. Use something else:
+
+- `Curves.easeInOut` — the sensible default for most things
+- `Curves.easeOut` — good for things entering the screen
+- `Curves.easeIn` — good for things leaving
+- `Curves.elasticOut` — a bouncy overshoot, for playful UI
+- `Curves.fastOutSlowIn` — Material's standard motion curve
+
+#### Common mistakes
+
+- **Animating too slowly.** 200–300ms covers most UI transitions. Anything past 500ms feels sluggish once the novelty wears off.
+- **Animating everything.** Motion should direct attention. If everything moves, nothing stands out and the app feels unsettled.
+- **Forgetting keys in `AnimatedSwitcher`.** Without distinct keys it cannot tell the children apart, and no transition happens.
 
 ---
 
-## Part 2: Explicit Animations
+## Part 2 — Intermediate: Explicit Animations
 
-### 6.2 `AnimationController` — Owning the Timeline
+### 6.3 AnimationController
 
-**What.** An `AnimationController` is a `ValueNotifier<double>` driven by the vsync ticker, producing values from 0.0 to 1.0 once per frame.
-
-**When.** When you need control the implicit widgets cannot give you: looping, reversing, staggering several properties on one timeline, reacting to gesture velocity, or reading the animation value in logic rather than just passing it to a widget.
+When you need to start, stop, reverse or repeat an animation yourself, you own the timeline with an `AnimationController`.
 
 ```dart
-class PulsingBadge extends StatefulWidget {
-  const PulsingBadge({super.key, required this.count});
-
-  final int count;
+class PulsingIcon extends StatefulWidget {
+  const PulsingIcon({super.key});
 
   @override
-  State<PulsingBadge> createState() => _PulsingBadgeState();
+  State<PulsingIcon> createState() => _PulsingIconState();
 }
 
-/// SingleTickerProviderStateMixin supplies the `vsync`, which ties the
-/// controller to the screen's refresh and — critically — PAUSES it when
-/// the widget is offscreen, so it burns no battery in a background route.
-/// Use TickerProviderStateMixin (no "Single") for more than one controller.
-class _PulsingBadgeState extends State<PulsingBadge>
+// SingleTickerProviderStateMixin supplies the "vsync", which ties the
+// animation to the screen refresh and pauses it when off screen.
+class _PulsingIconState extends State<PulsingIcon>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller = AnimationController(
+    duration: const Duration(milliseconds: 800),
     vsync: this,
-    duration: const Duration(milliseconds: 400),
-  );
+  )..repeat(reverse: true);
 
-  // A Tween maps the controller's 0→1 into the range you actually want.
-  // CurvedAnimation applies easing. Build these ONCE, in initState —
-  // creating them in `build` allocates on every frame.
-  late final Animation<double> _scale = Tween<double>(begin: 1.0, end: 1.3)
-      .animate(CurvedAnimation(parent: _controller, curve: Curves.elasticOut));
-
-  @override
-  void didUpdateWidget(PulsingBadge oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    // React to a prop change: pulse whenever the count increases.
-    if (widget.count > oldWidget.count) {
-      _controller.forward(from: 0).then((_) => _controller.reverse());
-    }
-  }
+  // A Tween maps the controller's 0-to-1 progress onto real values.
+  late final Animation<double> _scale = Tween<double>(
+    begin: 1.0,
+    end: 1.2,
+  ).animate(CurvedAnimation(parent: _controller, curve: Curves.easeInOut));
 
   @override
   void dispose() {
-    _controller.dispose();   // NOT optional: an undisposed ticker leaks
-    super.dispose();         // and throws in debug mode on hot reload
+    _controller.dispose();   // ALWAYS: a live controller leaks the screen
+    super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    // ScaleTransition is a pre-built, optimised AnimatedBuilder.
-    // Prefer the *Transition widgets over hand-rolled builders where one exists.
     return ScaleTransition(
       scale: _scale,
-      child: Badge(label: Text('${widget.count}')),
+      child: const Icon(Icons.favorite, color: Colors.red),
     );
   }
 }
 ```
 
-### 6.3 `AnimatedBuilder` and Staggered Sequences
+The controller runs from 0.0 to 1.0. A `Tween` maps that onto whatever you actually want — a size, a colour, an offset.
 
-`AnimatedBuilder` rebuilds only its builder closure when the animation ticks, leaving the rest of the tree untouched. **`Interval`** lets several animations share one controller but run during different slices of it — that is all a "staggered animation" is.
+Driving it:
 
 ```dart
-class StaggeredOrderCard extends StatefulWidget {
-  const StaggeredOrderCard({super.key, required this.child});
+_controller.forward();      // play to the end
+_controller.reverse();      // play backwards
+_controller.repeat();       // loop
+_controller.stop();
+_controller.value = 0.5;    // jump to a position, for drag-driven animation
+```
 
-  final Widget child;
+Use multiple controllers with `TickerProviderStateMixin` instead of the `Single` version.
 
-  @override
-  State<StaggeredOrderCard> createState() => _StaggeredOrderCardState();
-}
+#### Common mistakes
 
-class _StaggeredOrderCardState extends State<StaggeredOrderCard>
+- **Not disposing the controller.** It keeps ticking forever and holds the whole `State` in memory. This is the most common Flutter memory leak after stream subscriptions.
+- **Using `setState` to animate.** That rebuilds the entire widget 60 times a second. Use a transition widget or `AnimatedBuilder`, which rebuild only what moves.
+
+### 6.4 AnimatedBuilder
+
+The transition widgets — `ScaleTransition`, `FadeTransition`, `SlideTransition` — cover the common cases. For anything else, `AnimatedBuilder` rebuilds only its builder:
+
+```dart
+AnimatedBuilder(
+  animation: _controller,
+  // The child is built ONCE and passed in, so expensive subtrees are
+  // not rebuilt on every frame. This is the key optimisation.
+  child: const ExpensiveOrderCard(),
+  builder: (context, child) {
+    return Transform.rotate(
+      angle: _controller.value * 2 * math.pi,
+      child: child,
+    );
+  },
+)
+```
+
+Passing the static part as `child` is what makes this cheap. Build it inside the builder instead and you rebuild it every frame.
+
+### 6.5 Hero Transitions
+
+A `Hero` animates a widget between two screens, so an item appears to fly into its detail view.
+
+```dart
+// On the list screen:
+Hero(
+  tag: 'order-${order.id}',      // must match on both screens
+  child: Image.network(order.imageUrl),
+)
+
+// On the detail screen:
+Hero(
+  tag: 'order-${order.id}',      // same tag
+  child: Image.network(order.imageUrl),
+)
+```
+
+Flutter handles the rest. Two rules:
+
+- **Tags must be unique on a screen** and identical across the two. A duplicate tag throws.
+- **Wrap text heroes in `Material`.** Text in flight loses its default style otherwise, and flickers.
+
+---
+
+## Part 3 — Advanced: Sequences and Custom Painting
+
+### 6.6 Staggered Animations
+
+To animate several things in sequence from one controller, give each an `Interval` covering part of the timeline:
+
+```dart
+class _StaggeredMenuState extends State<StaggeredMenu>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller = AnimationController(
+    duration: const Duration(milliseconds: 900),
     vsync: this,
-    duration: const Duration(milliseconds: 700),
-  )..forward();                      // start immediately on mount
+  )..forward();
 
-  // Fade runs over the first 50% of the timeline...
-  late final Animation<double> _fade = CurvedAnimation(
+  // Interval(start, end) maps a SLICE of the controller's 0-1 range.
+  // This one runs during the first third.
+  late final Animation<double> _first = CurvedAnimation(
     parent: _controller,
-    curve: const Interval(0.0, 0.5, curve: Curves.easeOut),
+    curve: const Interval(0.0, 0.33, curve: Curves.easeOut),
   );
 
-  // ...slide over the middle 60%, overlapping with the fade.
-  late final Animation<Offset> _slide = Tween<Offset>(
-    begin: const Offset(0, 0.15),    // fractions of the child's own size
-    end: Offset.zero,
-  ).animate(CurvedAnimation(
+  // The middle third.
+  late final Animation<double> _second = CurvedAnimation(
     parent: _controller,
-    curve: const Interval(0.2, 0.8, curve: Curves.easeOutCubic),
-  ));
+    curve: const Interval(0.33, 0.66, curve: Curves.easeOut),
+  );
 
   @override
   void dispose() {
@@ -221,194 +245,115 @@ class _StaggeredOrderCardState extends State<StaggeredOrderCard>
 
   @override
   Widget build(BuildContext context) {
-    return FadeTransition(
-      opacity: _fade,
-      child: SlideTransition(
-        position: _slide,
-        // `child` is built ONCE and passed through every frame.
-        child: widget.child,
-      ),
+    return Column(
+      children: [
+        FadeTransition(opacity: _first, child: const MenuItem('Orders')),
+        FadeTransition(opacity: _second, child: const MenuItem('Profile')),
+      ],
     );
   }
 }
 ```
 
-### 6.4 `Hero` — Shared Element Transitions
+One controller, several intervals. That keeps the whole sequence in sync and cancellable as a unit.
+
+### 6.7 CustomPainter
+
+When no widget draws what you need — a chart, a progress ring, a signature pad — drop to the canvas.
 
 ```dart
-// On the list screen:
-Hero(
-  tag: 'order-${order.id}',       // the tag must MATCH and be unique per screen
-  child: OrderThumbnail(order: order),
-)
-
-// On the detail screen — same tag, different size and position.
-// Flutter interpolates between the two automatically during the route change.
-Hero(
-  tag: 'order-${order.id}',
-  // Text and Material widgets can flicker mid-flight because their
-  // constraints change; flightShuttleBuilder lets you control what flies.
-  flightShuttleBuilder: (_, animation, __, ___, ____) =>
-      OrderThumbnail(order: order),
-  child: OrderHeaderImage(order: order),
-)
-```
-
-#### Pitfalls and best practices
-
-- **Always `dispose` an `AnimationController`.** An undisposed ticker keeps firing, holds the whole `State` alive, and throws a loud "A TickerProvider was disposed with an active Ticker" in debug.
-- **Build `Tween`s and `CurvedAnimation`s in `initState`, never in `build`.** In `build` you allocate a new object every frame and lose the animation's continuity.
-- **Use the pre-built `*Transition` widgets** (`FadeTransition`, `SlideTransition`, `ScaleTransition`, `RotationTransition`) over `AnimatedBuilder` where one exists — they skip the rebuild entirely and only repaint.
-- **Two `Hero`s with the same tag on one screen throws.** Interpolate the tag with a unique id, and remember that a tag present in a list *and* its detail route is exactly one per screen, which is correct.
-- **Respect `MediaQuery.of(context).disableAnimations`.** Users who enable reduced motion are asking you not to move things; honour it by shortening durations to zero.
-
----
-
-## Part 3: Custom Painting
-
-### 6.5 `CustomPainter` and the Canvas API
-
-**What.** `CustomPaint` hands you a `Canvas` and a `Size`. You draw directly — paths, arcs, gradients, text — below the widget layer entirely.
-
-**When.** Charts, progress rings, signatures, waveforms, custom backgrounds, anything where composing widgets would mean hundreds of them or simply cannot express the shape.
-
-```dart
-/// A circular progress ring with a gradient sweep.
 class ProgressRingPainter extends CustomPainter {
-  ProgressRingPainter({
-    required this.progress,
-    required this.trackColor,
-    required this.gradient,
-    this.strokeWidth = 12,
-  });
+  ProgressRingPainter({required this.progress, required this.color});
 
-  final double progress;    // 0.0 to 1.0
-  final Color trackColor;
-  final Gradient gradient;
-  final double strokeWidth;
+  final double progress;      // 0.0 to 1.0
+  final Color color;
 
   @override
   void paint(Canvas canvas, Size size) {
-    final center = size.center(Offset.zero);
-    // Inset by half the stroke so the ring is not clipped at the edges —
-    // strokes are drawn centred on the path.
-    final radius = (size.shortestSide - strokeWidth) / 2;
-    final rect = Rect.fromCircle(center: center, radius: radius);
+    final center = Offset(size.width / 2, size.height / 2);
+    final radius = math.min(size.width, size.height) / 2 - 8;
 
-    final trackPaint = Paint()
-      ..color = trackColor
-      ..style = PaintingStyle.stroke     // outline, not filled
-      ..strokeWidth = strokeWidth;
-
-    final progressPaint = Paint()
-      // A shader is how you get a gradient on a stroke.
-      ..shader = gradient.createShader(rect)
+    final track = Paint()
+      ..color = color.withValues(alpha: 0.2)
       ..style = PaintingStyle.stroke
-      ..strokeWidth = strokeWidth
-      ..strokeCap = StrokeCap.round;     // rounded ends read as "modern"
+      ..strokeWidth = 8;
 
-    canvas.drawCircle(center, radius, trackPaint);
+    final fill = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 8
+      ..strokeCap = StrokeCap.round;
 
-    // Angles are in RADIANS and start at 3 o'clock, so rotate back
-    // by a quarter turn to start the arc at the top.
-    const startAngle = -math.pi / 2;
-    final sweepAngle = 2 * math.pi * progress.clamp(0.0, 1.0);
+    canvas.drawCircle(center, radius, track);
 
-    canvas.drawArc(rect, startAngle, sweepAngle, false, progressPaint);
-  }
-
-  /// Called on every rebuild. Return false and Flutter SKIPS repainting.
-  /// Getting this wrong — returning `true` always — repaints every frame
-  /// and is the most common CustomPainter performance bug.
-  @override
-  bool shouldRepaint(ProgressRingPainter oldDelegate) =>
-      oldDelegate.progress != progress ||
-      oldDelegate.trackColor != trackColor ||
-      oldDelegate.strokeWidth != strokeWidth;
-}
-
-class ProgressRing extends StatelessWidget {
-  const ProgressRing({super.key, required this.progress});
-
-  final double progress;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-
-    return RepaintBoundary(
-      // Isolates this painter onto its own compositor layer, so repainting
-      // the ring does not repaint the rest of the screen — and vice versa.
-      child: CustomPaint(
-        size: const Size.square(120),
-        painter: ProgressRingPainter(
-          progress: progress,
-          trackColor: scheme.surfaceContainerHighest,
-          gradient: LinearGradient(colors: [scheme.primary, scheme.tertiary]),
-        ),
-      ),
+    // Angles are in radians, and 0 points right — so subtract a quarter
+    // turn to start from the top.
+    canvas.drawArc(
+      Rect.fromCircle(center: center, radius: radius),
+      -math.pi / 2,
+      progress * 2 * math.pi,
+      false,
+      fill,
     );
   }
-}
-```
-
-**Animating a painter** is the natural combination of the two halves of this module — pass an `Animation` to the painter via `repaint`, and it repaints without any widget rebuilding at all:
-
-```dart
-class AnimatedRingPainter extends CustomPainter {
-  AnimatedRingPainter({required this.animation})
-      // Passing the animation as `repaint` means the painter listens to it
-      // DIRECTLY. No AnimatedBuilder, no widget rebuild — just a repaint.
-      : super(repaint: animation);
-
-  final Animation<double> animation;
 
   @override
-  void paint(Canvas canvas, Size size) {
-    final progress = animation.value;
-    // ...draw using `progress`
+  bool shouldRepaint(ProgressRingPainter oldDelegate) {
+    // Returning true unconditionally repaints every frame, wasting work.
+    // Compare only what actually affects the drawing.
+    return oldDelegate.progress != progress || oldDelegate.color != color;
   }
-
-  @override
-  bool shouldRepaint(AnimatedRingPainter oldDelegate) => false;
 }
 ```
 
-**The Canvas primitives worth knowing:**
+Using it:
 
 ```dart
-canvas.drawPath(path, paint);              // arbitrary shapes via Path
-canvas.drawRRect(rrect, paint);            // rounded rectangles
-canvas.save();                             // push the transform state
-canvas.translate(dx, dy);
-canvas.rotate(radians);
-canvas.restore();                          // pop — ALWAYS pair with save
-canvas.clipPath(path);                     // constrain subsequent drawing
-
-// Text requires TextPainter — Canvas has no drawText.
-final tp = TextPainter(
-  text: const TextSpan(text: '72%', style: TextStyle(fontSize: 24)),
-  textDirection: TextDirection.ltr,
-)..layout();                               // layout() before painting
-tp.paint(canvas, center - Offset(tp.width / 2, tp.height / 2));
+CustomPaint(
+  size: const Size(120, 120),
+  painter: ProgressRingPainter(progress: 0.7, color: Colors.blue),
+)
 ```
 
-#### Pitfalls and best practices
+#### Common mistakes
 
-- **`shouldRepaint` returning `true` unconditionally repaints every frame.** Compare the fields that actually affect the drawing — this is the single biggest `CustomPainter` performance lever.
-- **Wrap custom painters in a `RepaintBoundary`.** Without one, an animating painter dirties its parent's layer and forces unrelated widgets to repaint with it.
-- **Create `Paint` objects outside the paint loop where you can.** They are cheap but not free, and in a painter running at 120 fps the allocations add up.
-- **Every `save()` needs a `restore()`.** An unbalanced stack corrupts the transform for everything drawn afterwards, and the symptom (content drawn in the wrong place much later) is miserable to trace.
-- **Angles are radians, and 0 is at 3 o'clock.** Almost every arc bug is one of those two facts.
+- **`shouldRepaint` returning `true` always.** The painter then redraws on every frame regardless of whether anything changed. Compare the fields that matter.
+- **Creating `Paint` objects inside `paint`.** It runs on every frame. Build them once as fields where the values are fixed.
+- **Forgetting that canvas angles are radians starting from the right.** Almost every arc bug is a missing `-math.pi / 2`.
+
+### 6.8 RepaintBoundary
+
+When a small part of the screen animates constantly, wrap it in a `RepaintBoundary` so Flutter repaints only that region rather than the layer around it:
+
+```dart
+RepaintBoundary(
+  child: CustomPaint(painter: ProgressRingPainter(progress: value)),
+)
+```
+
+Use it deliberately — each boundary costs memory for its own layer. Turn on "Highlight repaints" in DevTools to see which areas are actually redrawing before adding them.
 
 ---
 
 ## Module 6 Recap
 
-- **Implicit animations are the default.** `AnimatedContainer`, `AnimatedSwitcher`, `TweenAnimationBuilder` — no controller, no lifecycle, no leak.
-- **Reach for `AnimationController` when you need the timeline itself:** looping, reversing, staggering with `Interval`, or gesture-driven motion.
-- **Build tweens in `initState`, dispose controllers, and pass static subtrees through `child`.**
-- **Prefer `*Transition` widgets over `AnimatedBuilder`** — they repaint instead of rebuilding.
-- **`CustomPainter` when widgets cannot express the shape** — and `shouldRepaint` plus `RepaintBoundary` are what keep it fast.
+**The basics:**
 
-**Next up — Module 7: Testing, Optimization & Deployment**, where everything built so far gets proven and shipped.
+- Implicit animations need no setup: change a value, the widget glides.
+- `AnimatedContainer`, `AnimatedOpacity`, `AnimatedSwitcher`, `TweenAnimationBuilder`.
+- 200–300ms and a real curve. Animate to direct attention, not everywhere.
+
+**Taking control:**
+
+- `AnimationController` plus a `vsync` mixin, and always `dispose()` it.
+- `Tween` maps 0-to-1 onto real values; transition widgets apply it cheaply.
+- `AnimatedBuilder` with a prebuilt `child` keeps expensive subtrees off the frame path.
+- `Hero` needs matching unique tags, and `Material` around text.
+
+**Going deeper:**
+
+- `Interval` slices one controller into a staggered sequence.
+- `CustomPainter` for custom graphics, with a real `shouldRepaint`.
+- `RepaintBoundary` around constantly animating regions, measured first.
+
+**Next up — Module 7: Testing, Optimization & Deployment**, which covers shipping this to real users.

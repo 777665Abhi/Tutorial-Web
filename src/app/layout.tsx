@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import NavProgress from "./NavProgress";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -15,6 +16,9 @@ export default function RootLayout({
   return (
     <html lang="en">
       <body>
+        {/* Mounted at the root so a progress bar appears for EVERY navigation,
+            including from the home page and the navbar. */}
+        <NavProgress />
         <nav className="top-navbar">
           <div style={{ fontWeight: 800, fontSize: '1.5rem', fontFamily: 'Outfit, sans-serif', color: 'var(--text-primary)', display: 'flex', alignItems: 'center' }}>
             <span className="text-gradient" style={{ marginRight: '0.25rem' }}>Tech</span>Mastery

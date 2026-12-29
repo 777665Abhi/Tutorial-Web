@@ -1,360 +1,414 @@
 ---
 title: "Module 4: Routing & Navigation"
-description: "Navigator 1.0 imperative routing, Navigator 2.0 concepts, and production GoRouter with deep links, query parameters, auth redirects and stateful shell routes."
+description: "Move between screens with Navigator, then scale up to GoRouter with typed routes, auth redirects, nested navigation and deep links."
 ---
 
-Navigation is where Flutter apps usually accumulate their worst technical debt. The imperative API (`Navigator.push`) is easy to start with and impossible to deep link into; the declarative API (Navigator 2.0) is deep-linkable and notoriously verbose. `GoRouter` exists to give you the second with the ergonomics of the first.
+Most apps have more than one screen. Navigation is how you move between them, and how the back button knows where to go.
+
+Flutter has two approaches. The simple one is built in and fine for small apps. The declarative one handles deep links and the web properly, and is what production apps use.
+
+**How this module is organised:**
+
+- **Part 1 is for beginners.** `Navigator` — push, pop and passing data.
+- **Part 2 is intermediate.** GoRouter — setting it up and defining routes.
+- **Part 3 is advanced.** Auth redirects, nested navigation and deep links.
 
 ---
 
-## Part 1: Imperative Navigation (Navigator 1.0)
+## Part 1 — Beginner: Navigator
 
-### 4.1 Push, Pop and Returning Results
+### 4.1 Push and Pop
 
-**What.** `Navigator` is a stack of `Route` objects. You push to go forward, pop to go back. The stack is managed imperatively from wherever you happen to be.
-
-**When.** Still the right tool for **local, non-addressable flows**: dialogs, bottom sheets, image pickers, a confirmation step. Anything that has no business appearing in a URL.
+Flutter keeps a **stack** of screens. Pushing adds one on top; popping removes it. The back button pops.
 
 ```dart
-/// Pushing and awaiting a result. The route's type argument is the
-/// type that `pop` will return — getting it right gives you type safety.
-Future<void> _editAddress(BuildContext context, Address current) async {
-  final updated = await Navigator.of(context).push<Address>(
-    MaterialPageRoute<Address>(
-      builder: (_) => AddressEditScreen(address: current),
-      // Stops the route being rebuilt as a full page in some transitions
-      // and tells Flutter this is a modal surface.
-      fullscreenDialog: true,
-    ),
+// Go to a new screen.
+Navigator.of(context).push(
+  MaterialPageRoute(builder: (context) => const OrderDetailScreen()),
+);
+
+// Go back.
+Navigator.of(context).pop();
+```
+
+Passing data forward is just a constructor argument:
+
+```dart
+Navigator.of(context).push(
+  MaterialPageRoute(
+    builder: (context) => OrderDetailScreen(orderId: order.id),
+  ),
+);
+```
+
+### 4.2 Getting a Result Back
+
+`push` returns a `Future` that completes when the screen pops, carrying whatever was passed to `pop`:
+
+```dart
+Future<void> _editOrder(BuildContext context, Order order) async {
+  // The type argument says what we expect back.
+  final updated = await Navigator.of(context).push<Order>(
+    MaterialPageRoute(builder: (_) => EditOrderScreen(order: order)),
   );
 
-  // The user may have dismissed it by swiping back — then `updated` is null.
+  // Null means the user pressed back without saving — always handle it.
   if (updated == null) return;
 
-  // ALWAYS re-check mounted after an await before using context.
-  if (!context.mounted) return;
-  ScaffoldMessenger.of(context).showSnackBar(
-    SnackBar(content: Text('Saved ${updated.city}')),
-  );
-}
-
-/// Popping with a value from the pushed screen.
-void _save(BuildContext context, Address address) {
-  Navigator.of(context).pop(address);
+  if (!context.mounted) return;    // the screen may be gone after the await
+  setState(() => _order = updated);
 }
 ```
 
-**The stack manipulation methods worth knowing:**
+And on the other screen:
 
 ```dart
-// Replace the current route — e.g. splash → home, so back does not return.
-Navigator.of(context).pushReplacement(route);
-
-// Clear the whole stack and start fresh — e.g. after logout.
-// The predicate decides what to keep; `(route) => false` keeps nothing.
-Navigator.of(context).pushAndRemoveUntil(loginRoute, (route) => false);
-
-// Pop repeatedly until a condition is met — e.g. back to the first screen.
-Navigator.of(context).popUntil((route) => route.isFirst);
-
-// `maybePop` respects PopScope and route-level interception; `pop` does not.
-await Navigator.of(context).maybePop();
+ElevatedButton(
+  onPressed: () => Navigator.of(context).pop(editedOrder),
+  child: const Text('Save'),
+)
 ```
 
-### 4.2 Intercepting Back with `PopScope`
-
-**What.** `PopScope` lets you block or react to a pop — the standard "you have unsaved changes" guard. It replaces the deprecated `WillPopScope`.
+### 4.3 Other Useful Navigator Calls
 
 ```dart
-class AddressEditScreen extends StatefulWidget {
-  const AddressEditScreen({super.key, required this.address});
+// Replace the current screen, so back does not return to it.
+// Typical after a splash screen or login.
+Navigator.of(context).pushReplacement(
+  MaterialPageRoute(builder: (_) => const HomeScreen()),
+);
 
-  final Address address;
+// Clear the whole stack. The predicate decides what to keep;
+// (route) => false removes everything.
+Navigator.of(context).pushAndRemoveUntil(
+  MaterialPageRoute(builder: (_) => const LoginScreen()),
+  (route) => false,
+);
 
-  @override
-  State<AddressEditScreen> createState() => _AddressEditScreenState();
-}
+// Show a modal and get a result.
+final confirmed = await showDialog<bool>(
+  context: context,
+  builder: (_) => const ConfirmDialog(),
+);
+```
 
-class _AddressEditScreenState extends State<AddressEditScreen> {
-  bool _isDirty = false;
+#### Common mistakes
 
-  @override
-  Widget build(BuildContext context) {
-    return PopScope<Address>(
-      // When false, the system back gesture is BLOCKED and the callback
-      // below fires instead. When true, the pop proceeds normally.
-      canPop: !_isDirty,
+- **Using `context` after an `await` without checking `mounted`.** The screen may have been disposed while the next one was open. Guard every time.
+- **Assuming a result is non-null.** The user can always press back. Handle null explicitly rather than with `!`.
 
-      onPopInvokedWithResult: (didPop, result) async {
-        if (didPop) return;          // it already popped; nothing to do
+### 4.4 Intercepting the Back Button
 
-        final shouldDiscard = await _confirmDiscard(context);
-        if (shouldDiscard && context.mounted) {
-          Navigator.of(context).pop();
-        }
-      },
+To warn about unsaved changes, use `PopScope`:
 
-      child: Scaffold(/* ... */),
-    );
-  }
+```dart
+PopScope(
+  // false means "do not pop automatically — ask me first".
+  canPop: !hasUnsavedChanges,
+  onPopInvokedWithResult: (didPop, result) async {
+    if (didPop) return;        // it already popped; nothing to do
 
-  Future<bool> _confirmDiscard(BuildContext context) async {
-    final result = await showDialog<bool>(
+    final shouldLeave = await showDialog<bool>(
       context: context,
-      builder: (_) => AlertDialog(
-        title: const Text('Discard changes?'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Keep editing'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Discard'),
-          ),
-        ],
-      ),
+      builder: (_) => const DiscardChangesDialog(),
     );
-    return result ?? false;
-  }
-}
+
+    if (shouldLeave == true && context.mounted) {
+      Navigator.of(context).pop();
+    }
+  },
+  child: const EditOrderForm(),
+)
 ```
 
-#### Pitfalls and best practices
-
-- **`BuildContext` across an `await` is the number-one navigation crash.** After any `await`, the widget may be gone. Guard with `if (!context.mounted) return;` — the `use_build_context_synchronously` lint catches these, so turn it on.
-- **Capture `Navigator.of(context)` *before* an await** if you need it afterwards. Holding the `NavigatorState` is safe; holding the `context` is not.
-- **Named routes (`routes: {...}` with `pushNamed`) do not scale.** They cannot express path parameters, nested navigation or type-safe arguments, and `onGenerateRoute` with manual `settings.arguments` casting throws at runtime when you get it wrong. For anything beyond a toy app, use a router.
+Setting `canPop: false` permanently traps the user, so always derive it from real state.
 
 ---
 
-## Part 2: Declarative Navigation
+## Part 2 — Intermediate: GoRouter
 
-### 4.3 Why Navigator 2.0 Exists
+### 4.5 Why Not Just Navigator
 
-Imperative navigation has one structural flaw: **the navigation stack is not derived from your app state — it *is* the state**, scattered across every `onPressed` in your codebase. Nothing can reconstruct it. So when the OS hands you a deep link, or the browser restores a URL, or a push notification needs to open a specific order, you have nowhere to put that information.
+`Navigator` works well until you need:
 
-Navigator 2.0 inverts this: you declare `Navigator(pages: [...])` as a **function of your app state**, and the framework diffs the page list the way it diffs widgets. A `RouteInformationParser` turns URLs into state; a `RouterDelegate` turns state into pages.
+- **Deep links** — opening a specific screen from a URL, with the right screens behind it.
+- **Web URLs** — the browser address bar reflecting where the user is.
+- **Auth redirects** — sending a signed-out user to login from anywhere.
 
-It is correct, and it is painfully verbose — a realistic delegate is 200 lines of boilerplate. **`GoRouter` is the official package that implements that boilerplate for you**, which is why it is the recommendation for essentially every new app.
+All three need the router to *derive* the stack from a location, rather than having screens push each other imperatively. That is what GoRouter does.
 
-### 4.4 GoRouter: A Production Configuration
+```yaml
+dependencies:
+  go_router: ^14.0.0
+```
+
+### 4.6 A Basic Router
 
 ```dart
-/// A navigator key lets you navigate from outside the widget tree —
-/// push notification handlers, background isolate callbacks, services.
-final _rootNavigatorKey = GlobalKey<NavigatorState>();
-final _shellNavigatorKey = GlobalKey<NavigatorState>();
-
-final routerProvider = Provider<GoRouter>((ref) {
-  // Expose auth as a Listenable so the router re-evaluates `redirect`
-  // the moment sign-in state changes — no manual navigation needed.
-  final authState = ref.watch(authNotifierProvider.notifier);
-
-  return GoRouter(
-    navigatorKey: _rootNavigatorKey,
-    initialLocation: '/orders',
-    debugLogDiagnostics: true,        // prints every match; turn off in release
-    refreshListenable: authState,
-
-    // The global guard. Runs on EVERY navigation, before the route builds.
-    redirect: (context, state) {
-      final isSignedIn = ref.read(authNotifierProvider).isSignedIn;
-      final isOnLogin = state.matchedLocation == '/login';
-
-      if (!isSignedIn && !isOnLogin) {
-        // Preserve where they were going, so we can return them after login.
-        return '/login?from=${Uri.encodeComponent(state.uri.toString())}';
-      }
-      if (isSignedIn && isOnLogin) {
-        final from = state.uri.queryParameters['from'];
-        return from != null ? Uri.decodeComponent(from) : '/orders';
-      }
-      return null;                     // null means "no redirect, proceed"
-    },
-
-    errorBuilder: (context, state) => NotFoundScreen(uri: state.uri),
-
-    routes: [
-      GoRoute(
-        path: '/login',
-        name: 'login',
-        builder: (context, state) => const LoginScreen(),
-      ),
-
-      // --- StatefulShellRoute: a bottom nav bar whose tabs each keep
-      //     their own independent navigation stack and scroll position. ---
-      StatefulShellRoute.indexedStack(
-        builder: (context, state, navigationShell) =>
-            ScaffoldWithNavBar(navigationShell: navigationShell),
-        branches: [
-          StatefulShellBranch(
-            navigatorKey: _shellNavigatorKey,
-            routes: [
-              GoRoute(
-                path: '/orders',
-                name: 'orders',
-                builder: (context, state) => const OrdersScreen(),
-                routes: [
-                  // Nested route → pushed ON TOP of /orders,
-                  // so back returns to the list. Path is relative: no leading /.
-                  GoRoute(
-                    path: ':orderId',
-                    name: 'orderDetail',
-                    builder: (context, state) {
-                      // Path parameter, always a String.
-                      final orderId = state.pathParameters['orderId']!;
-                      // Query parameter, nullable — ?highlight=refund
-                      final highlight = state.uri.queryParameters['highlight'];
-                      // `extra` carries a rich object. It survives in-app
-                      // navigation but NOT a cold deep link or web refresh,
-                      // so always be able to fall back to fetching by id.
-                      final preloaded = state.extra as Order?;
-
-                      return OrderDetailScreen(
-                        orderId: orderId,
-                        highlight: highlight,
-                        preloaded: preloaded,
-                      );
-                    },
-                  ),
-                ],
-              ),
-            ],
-          ),
-          StatefulShellBranch(
-            routes: [
-              GoRoute(
-                path: '/profile',
-                name: 'profile',
-                builder: (context, state) => const ProfileScreen(),
-              ),
-            ],
-          ),
-        ],
-      ),
-
-      // --- A full-screen route OUTSIDE the shell: it covers the nav bar.
-      //     `parentNavigatorKey: _rootNavigatorKey` is what achieves that. ---
-      GoRoute(
-        path: '/checkout',
-        name: 'checkout',
-        parentNavigatorKey: _rootNavigatorKey,
-        // CustomTransitionPage gives you control over the animation.
-        pageBuilder: (context, state) => CustomTransitionPage<void>(
-          key: state.pageKey,
-          child: const CheckoutScreen(),
-          transitionsBuilder: (context, animation, secondary, child) =>
-              FadeTransition(opacity: animation, child: child),
+final router = GoRouter(
+  initialLocation: '/orders',
+  routes: [
+    GoRoute(
+      path: '/orders',
+      name: 'orders',
+      builder: (context, state) => const OrdersScreen(),
+      routes: [
+        // A CHILD route. Its full path is /orders/:orderId, and it stacks
+        // on top of the parent, so back returns to the list.
+        GoRoute(
+          path: ':orderId',
+          name: 'orderDetail',
+          builder: (context, state) {
+            // Path parameters arrive as strings.
+            final id = state.pathParameters['orderId']!;
+            return OrderDetailScreen(orderId: id);
+          },
         ),
-      ),
-    ],
-  );
-});
+      ],
+    ),
+    GoRoute(
+      path: '/login',
+      name: 'login',
+      builder: (context, state) => const LoginScreen(),
+    ),
+  ],
+  errorBuilder: (context, state) => NotFoundScreen(location: state.uri.path),
+);
+```
 
-/// Wiring the router into the app.
-class MyApp extends ConsumerWidget {
+Hand it to `MaterialApp.router`:
+
+```dart
+class MyApp extends StatelessWidget {
   const MyApp({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     return MaterialApp.router(
-      routerConfig: ref.watch(routerProvider),
-      theme: AppTheme.light,
-      darkTheme: AppTheme.dark,
+      routerConfig: router,
+      title: 'Orders',
     );
   }
 }
 ```
 
-### 4.5 Navigating: `go` vs `push`
-
-The distinction matters and is frequently got wrong:
+### 4.7 Navigating
 
 ```dart
-// `go` REPLACES the current location — it rebuilds the stack to match
-// the new URL. Use it for tab switches and top-level navigation.
-context.go('/profile');
+// go: REPLACE the current location. Use for tabs and top-level moves.
+context.go('/orders');
 
-// `push` ADDS to the stack on top of the current location.
-// Use it when back should return to where you were.
-context.push('/orders/ord_123');
+// push: ADD to the stack. Use when back should return here.
+context.push('/orders/order-123');
 
-// Named routes avoid hard-coded URL strings scattered through your UI.
-// A typo in a path string compiles; a typo in a name is caught at runtime
-// immediately, and with `go_router_builder` it is caught at compile time.
-context.pushNamed(
-  'orderDetail',
-  pathParameters: {'orderId': order.id},
-  queryParameters: {'highlight': 'refund'},
-  extra: order,                     // optional preloaded object
-);
+// Named routes avoid hard-coded strings and typos.
+context.goNamed('orderDetail', pathParameters: {'orderId': 'order-123'});
 
-// Returning a result works the same as Navigator 1.0.
-final result = await context.push<bool>('/checkout');
-
-// Popping from a nested context.
-context.pop(true);
+// Query parameters for optional values.
+context.go('/orders?status=shipped');
+// read with: state.uri.queryParameters['status']
 ```
 
-### 4.6 Deep Linking
+**`go` versus `push` is the distinction to get right.** `go` sets where you are; `push` adds a layer on top. Using `push` for bottom navigation tabs builds an ever-growing stack, so back goes through every tab the user ever tapped.
 
-Deep linking is the whole reason to adopt a declarative router — but it requires **platform configuration**, which is the step most often skipped.
+#### Common mistakes
 
-**Android** — in `android/app/src/main/AndroidManifest.xml`, inside the main `<activity>`:
+- **Path parameters are always strings.** Parse and validate them, and handle a bad value rather than letting `int.parse` throw:
+
+```dart
+builder: (context, state) {
+  final id = state.pathParameters['orderId'];
+  if (id == null || id.isEmpty) return const NotFoundScreen();
+  return OrderDetailScreen(orderId: id);
+}
+```
+
+- **Passing objects through `extra`.** It is not preserved across a deep link or a browser refresh, because a URL carries only strings. Pass an id and load the object on the destination screen.
+
+---
+
+## Part 3 — Advanced: Redirects, Shells and Deep Links
+
+### 4.8 Auth Redirects
+
+`redirect` runs before every navigation. It is the correct place for an auth guard, because it catches *every* route into the app, including deep links.
+
+```dart
+final router = GoRouter(
+  initialLocation: '/orders',
+
+  // refreshListenable re-runs redirect when auth state changes, so
+  // signing out immediately kicks the user to login from any screen.
+  refreshListenable: authNotifier,
+
+  redirect: (context, state) {
+    final loggedIn = authNotifier.isLoggedIn;
+    final goingToLogin = state.matchedLocation == '/login';
+
+    // Not logged in and heading somewhere else: go to login, remembering
+    // where they wanted to be.
+    if (!loggedIn && !goingToLogin) {
+      return '/login?from=${state.matchedLocation}';
+    }
+
+    // Logged in but sitting on login: send them on.
+    if (loggedIn && goingToLogin) {
+      return state.uri.queryParameters['from'] ?? '/orders';
+    }
+
+    // Returning null means "no redirect, proceed".
+    return null;
+  },
+
+  routes: [/* ... */],
+);
+```
+
+**Guard in `redirect`, not inside screens.** A screen that checks auth in `initState` will build, flash on screen and then navigate away — and any request it started runs unauthenticated.
+
+#### Common mistakes
+
+- **Writing a redirect that redirects to itself.** GoRouter detects the loop and throws. Always exclude the destination you are redirecting to, as `goingToLogin` does above.
+- **Doing async work in `redirect`.** It must be synchronous. Read a value that is already loaded, and have your auth notifier do the async work separately.
+
+### 4.9 Bottom Navigation with StatefulShellRoute
+
+A bottom bar needs each tab to keep its own scroll position and history. `StatefulShellRoute.indexedStack` does exactly that — each branch has an independent navigator, preserved while you switch.
+
+```dart
+StatefulShellRoute.indexedStack(
+  builder: (context, state, navigationShell) {
+    // The shell is the persistent scaffold around the branches.
+    return ScaffoldWithNavBar(navigationShell: navigationShell);
+  },
+  branches: [
+    StatefulShellBranch(
+      routes: [
+        GoRoute(
+          path: '/orders',
+          builder: (context, state) => const OrdersScreen(),
+          routes: [
+            GoRoute(
+              path: ':orderId',
+              builder: (context, state) => OrderDetailScreen(
+                orderId: state.pathParameters['orderId']!,
+              ),
+            ),
+          ],
+        ),
+      ],
+    ),
+    StatefulShellBranch(
+      routes: [
+        GoRoute(path: '/profile', builder: (_, __) => const ProfileScreen()),
+      ],
+    ),
+  ],
+)
+```
+
+And the shell itself:
+
+```dart
+class ScaffoldWithNavBar extends StatelessWidget {
+  const ScaffoldWithNavBar({super.key, required this.navigationShell});
+
+  final StatefulNavigationShell navigationShell;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: navigationShell,
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: navigationShell.currentIndex,
+        onDestinationSelected: (index) => navigationShell.goBranch(
+          index,
+          // Tapping the current tab again returns it to its root,
+          // which is the behaviour users expect.
+          initialLocation: index == navigationShell.currentIndex,
+        ),
+        destinations: const [
+          NavigationDestination(icon: Icon(Icons.list), label: 'Orders'),
+          NavigationDestination(icon: Icon(Icons.person), label: 'Profile'),
+        ],
+      ),
+    );
+  }
+}
+```
+
+To show a screen **above** the bottom bar — a full-screen detail or modal — give the route a `parentNavigatorKey` pointing at the root navigator:
+
+```dart
+final rootNavigatorKey = GlobalKey<NavigatorState>();
+
+GoRoute(
+  path: '/checkout',
+  parentNavigatorKey: rootNavigatorKey,   // covers the bottom bar
+  builder: (context, state) => const CheckoutScreen(),
+)
+```
+
+### 4.10 Deep Links
+
+With GoRouter, deep links mostly work already — a URL maps to a route, and child routes mean the back stack is built correctly.
+
+The remaining work is platform configuration.
+
+**Android** — in `AndroidManifest.xml`:
 
 ```xml
-<!-- Tells Flutter to hand incoming links to the framework. -->
-<meta-data android:name="flutter_deeplinking_enabled" android:value="true" />
-
 <intent-filter android:autoVerify="true">
     <action android:name="android.intent.action.VIEW" />
     <category android:name="android.intent.category.DEFAULT" />
     <category android:name="android.intent.category.BROWSABLE" />
-    <!-- https://example.com/orders/ord_123 opens the app directly -->
-    <data android:scheme="https" android:host="example.com" />
+    <data android:scheme="https" android:host="orders.example.com" />
 </intent-filter>
 ```
 
-`autoVerify="true"` requires an `assetlinks.json` file served at `https://example.com/.well-known/assetlinks.json` containing your app's package name and signing certificate fingerprint. Without it, Android shows a disambiguation dialog instead of opening your app.
+Then serve `assetlinks.json` from your domain, containing your app's signing fingerprint. If you ship through Google Play, use the **Play app signing** fingerprint, not your local one — this is the most common reason verification works on your machine and fails for everyone else.
 
-**iOS** — add Associated Domains (`applinks:example.com`) in Xcode, serve an `apple-app-site-association` file from `https://example.com/.well-known/`, and add to `Info.plist`:
+**iOS** — add the associated domain `applinks:orders.example.com` in Xcode, and serve `apple-app-site-association` from your domain.
 
-```xml
-<key>FlutterDeepLinkingEnabled</key>
-<true/>
-```
-
-**Testing without a server:**
+Test without publishing:
 
 ```bash
 # Android
 adb shell am start -a android.intent.action.VIEW \
-  -c android.intent.category.BROWSABLE \
-  -d "https://example.com/orders/ord_123"
+  -d "https://orders.example.com/orders/order-123" com.example.orders
 
-# iOS Simulator
-xcrun simctl openurl booted "https://example.com/orders/ord_123"
+# iOS simulator
+xcrun simctl openurl booted "https://orders.example.com/orders/order-123"
 ```
 
-#### Pitfalls and best practices
+#### Common mistakes
 
-- **`state.extra` does not survive a cold start or a web refresh.** It is an in-memory object, not part of the URL. Every route that accepts `extra` must be able to fetch the same data from its path parameters instead, or deep links will open an empty screen.
-- **Put authorisation in `redirect`, never in the screen's `initState`.** A guard inside a screen means the screen builds, flashes, and then navigates away — and any data fetch in `initState` fires against an unauthorised session.
-- **`refreshListenable` is what makes auth redirects automatic.** Without it, `redirect` only re-evaluates on the next navigation, so a user whose token expires keeps seeing protected screens until they tap something.
-- **Keep path parameters to identifiers, not objects.** A URL must be meaningful to someone pasting it into a browser. `/orders/ord_123` is a resource; a base64-encoded blob is not.
-- **Use `StatefulShellRoute.indexedStack` for bottom navigation**, not a `PageView` or a manually-indexed body. It is the only approach that preserves each tab's own navigation stack *and* its scroll position, which is what users expect from a tab bar.
-- **Generate type-safe routes with `go_router_builder` on larger apps.** It turns `context.pushNamed('orderDetail', pathParameters: {'orderId': id})` into `OrderDetailRoute(orderId: id).push(context)`, moving an entire class of runtime errors to compile time.
+- **A deep link must work from a cold start.** The destination gets only what is in the URL — no in-memory state from a previous screen. If your detail screen expects an object the list passed it, every real deep-link user sees an empty screen.
+- **Forgetting that child routes build the back stack.** Defining the detail route as a top-level `/orderDetail/:id` instead of a child of `/orders` means a deep link opens it with nothing behind it, and back exits the app.
 
 ---
 
 ## Module 4 Recap
 
-- **`Navigator` is a stack; `push`/`pop` manipulate it imperatively.** Still correct for dialogs, sheets and local flows.
-- **Guard `context` after every `await`** — `context.mounted` or a captured `NavigatorState`.
-- **`PopScope` replaces `WillPopScope`** for intercepting back.
-- **Declarative routing derives the stack from state,** which is what makes deep linking, browser URLs and notification routing possible.
-- **GoRouter: `redirect` for guards, `refreshListenable` for reactivity, nested routes for push-on-top, `StatefulShellRoute` for tabs, `parentNavigatorKey` for full-screen escapes.**
-- **Deep links need platform config**, and `extra` is never a substitute for a real path parameter.
+**The basics:**
 
-**Next up — Module 5: Networking, APIs & Storage**, where those route parameters finally turn into real data.
+- `Navigator` keeps a stack: `push` to add, `pop` to remove.
+- `push` returns a `Future` with the result; always handle null.
+- Check `context.mounted` after every `await`.
+- `PopScope` to intercept back, with `canPop` derived from real state.
+
+**GoRouter:**
+
+- Declarative routes derived from a location, which is what makes deep links work.
+- `go` replaces the location, `push` stacks on top.
+- Nest child routes so the back stack is correct.
+- Path parameters are strings — validate them.
+
+**Going deeper:**
+
+- Guard auth in `redirect` with a `refreshListenable`, never inside screens.
+- `StatefulShellRoute.indexedStack` for bottom navigation that preserves state.
+- `parentNavigatorKey` to show a screen above the bottom bar.
+- Deep links need platform config and the correct signing fingerprint.
+
+**Next up — Module 5: Networking, APIs & Storage**, where screens get real data.

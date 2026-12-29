@@ -124,7 +124,6 @@ abstract class Shape {
 - **Binary Compatibility:** Unstable (adding new methods can break existing implementations)
 - **Implementation in Java:** Interoperable with Java (abstract classes in Java map to abstract classes in Kotlin)
 
-```
 
 ## 8. Can interfaces have properties?
 Yes, but they cannot store state (no backing field). You must provide a custom getter or override them in the implementing class.

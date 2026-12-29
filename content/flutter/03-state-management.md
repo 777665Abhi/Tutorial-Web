@@ -1,542 +1,397 @@
 ---
 title: "Module 3: Advanced State Management"
-description: "InheritedWidget and InheritedNotifier under the hood, ValueNotifier and StateNotifier, and production Riverpod patterns with a BLoC comparison."
+description: "From lifting state up and ValueNotifier to Riverpod in production, with AsyncNotifier, scoping and a comparison with BLoC."
 ---
 
-Every Flutter state management library — Provider, Riverpod, BLoC, GetX — is a different ergonomic wrapper around the same two framework primitives: **`InheritedWidget`** for propagating data down the tree, and **`Listenable`** for notifying about change. Understand those two and the libraries stop being magic.
+Module 2 ended with a distinction: ephemeral state belongs to one widget, app state is shared. `setState` handles the first. This module handles the second.
+
+**How this module is organised:**
+
+- **Part 1 is for beginners.** Why `setState` runs out, lifting state up, and `ValueNotifier`.
+- **Part 2 is intermediate.** Riverpod — the setup and the providers you will use daily.
+- **Part 3 is advanced.** Async state, scoping, performance, and how BLoC compares.
 
 ---
 
-## Part 1: The Primitives
+## Part 1 — Beginner: When setState Is Not Enough
 
-### 3.1 `InheritedWidget` Under the Hood
+### 3.1 The Problem
 
-**What.** An `InheritedWidget` makes data available to every descendant in **O(1)** time, and rebuilds only the descendants that actually read it.
+Imagine a shopping cart. The cart badge is in the app bar, the add button is deep inside a product list, and the checkout screen needs the total.
 
-**How it works.** When an element is mounted, it records every `InheritedWidget` type available above it in a hash map (`_inheritedElements`), inherited from its parent. So `context.dependOnInheritedWidgetOfExactType<T>()` is a map lookup, not a tree walk — that is why `Theme.of(context)` is cheap even 40 levels deep.
+With `setState` alone, the state must live in a common ancestor of all three — somewhere near the top of the app. Then every change rebuilds that ancestor and everything beneath it, and every widget in between needs the data passed through it as a constructor argument.
 
-The second half is the interesting part: calling `dependOnInheritedWidgetOfExactType` **registers the calling element as a dependent**. When the inherited widget is rebuilt with new data, the framework calls `updateShouldNotify`, and if that returns true it marks **only the registered dependents** dirty — not the whole subtree.
+That second problem is called **prop drilling**, and it is what state management exists to solve.
+
+### 3.2 Lifting State Up
+
+Before reaching for a library, know the technique it is built on. **Lifting state up** means moving state to the nearest common ancestor and passing callbacks down.
 
 ```dart
-/// A hand-written InheritedWidget, so the mechanics are visible.
-class AppConfig extends InheritedWidget {
-  const AppConfig({
-    super.key,
-    required this.apiBaseUrl,
-    required this.featureFlags,
-    required super.child,
-  });
+class CartScreen extends StatefulWidget {
+  const CartScreen({super.key});
 
-  final String apiBaseUrl;
-  final Set<String> featureFlags;
-
-  /// The conventional static accessor. Two variants matter:
-  ///
-  /// `dependOnInheritedWidgetOfExactType` SUBSCRIBES — the caller rebuilds
-  /// when this widget changes. This is what you want inside `build`.
-  static AppConfig of(BuildContext context) {
-    final config = context.dependOnInheritedWidgetOfExactType<AppConfig>();
-    assert(config != null, 'No AppConfig found. Did you wrap MaterialApp?');
-    return config!;
-  }
-
-  /// `getInheritedWidgetOfExactType` READS WITHOUT SUBSCRIBING — use it in
-  /// callbacks and initState, where a rebuild subscription is wrong.
-  static AppConfig read(BuildContext context) =>
-      context.getInheritedWidgetOfExactType<AppConfig>()!;
-
-  /// Called when this widget is rebuilt. Return false and NO dependent
-  /// rebuilds, no matter what changed. This is the performance lever.
   @override
-  bool updateShouldNotify(AppConfig oldWidget) =>
-      apiBaseUrl != oldWidget.apiBaseUrl ||
-      !setEquals(featureFlags, oldWidget.featureFlags);
-}
-```
-
-**The critical limitation:** an `InheritedWidget` is still a widget, so it is immutable. To change its data, something above it must rebuild it. That "something" is conventionally a `StatefulWidget` wrapper — and that pairing, `StatefulWidget` + `InheritedWidget`, *is* what `Provider` is.
-
-### 3.2 `InheritedNotifier` — Change Without Rebuilding the Tree
-
-**What.** `InheritedNotifier<T extends Listenable>` holds a `Listenable` and subscribes to it. When the listenable fires, it marks its dependents dirty **without the ancestor rebuilding at all**.
-
-**Why.** It removes the awkward "rebuild the whole wrapper to change one value" step. This is the primitive behind `AnimatedBuilder`, `Form`, and most notifier-based libraries.
-
-```dart
-class CartModel extends ChangeNotifier {
-  final _items = <String, int>{};
-
-  Map<String, int> get items => Map.unmodifiable(_items);
-  int get count => _items.values.fold(0, (sum, q) => sum + q);
-
-  void add(String sku) {
-    _items.update(sku, (q) => q + 1, ifAbsent: () => 1);
-    notifyListeners();   // marks every dependent element dirty
-  }
+  State<CartScreen> createState() => _CartScreenState();
 }
 
-class CartScope extends InheritedNotifier<CartModel> {
-  const CartScope({super.key, required CartModel cart, required super.child})
-      : super(notifier: cart);
+class _CartScreenState extends State<CartScreen> {
+  final List<Product> _items = [];
 
-  static CartModel of(BuildContext context) =>
-      context.dependOnInheritedWidgetOfExactType<CartScope>()!.notifier!;
-}
-
-// Any descendant now reads the cart and rebuilds when it changes.
-class CartBadge extends StatelessWidget {
-  const CartBadge({super.key});
+  void _add(Product product) => setState(() => _items.add(product));
 
   @override
   Widget build(BuildContext context) {
-    final cart = CartScope.of(context);
-    return Text('${cart.count}');
-  }
-}
-```
-
-#### Pitfalls and best practices
-
-- **`updateShouldNotify` returning `true` unconditionally rebuilds every dependent on every ancestor rebuild.** That is the single biggest `InheritedWidget` performance mistake, and it is the default if you write `=> true`.
-- **Never call `dependOnInheritedWidgetOfExactType` in `initState`.** The dependency is registered but the element is not yet ready to handle a change notification. Use it in `build` or `didChangeDependencies`; in callbacks use the non-subscribing read.
-- **Raw `InheritedWidget` has no granularity.** Any dependent that reads *anything* rebuilds when *anything* changes. Splitting one fat scope into several narrow ones — or using a library with selector support — is how you fix that.
-
-### 3.3 `ValueNotifier`, `ChangeNotifier` and `StateNotifier`
-
-**`ValueNotifier<T>`** is the lightest reactive primitive in Flutter: a `ChangeNotifier` holding a single value that notifies when the value is replaced. For one piece of state, it beats any library.
-
-```dart
-class FilterBar extends StatefulWidget {
-  const FilterBar({super.key});
-
-  @override
-  State<FilterBar> createState() => _FilterBarState();
-}
-
-class _FilterBarState extends State<FilterBar> {
-  final _selected = ValueNotifier<OrderStatus?>(null);
-
-  @override
-  void dispose() {
-    _selected.dispose();   // a ChangeNotifier holds listeners: always dispose
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
+    return Column(
       children: [
-        for (final status in OrderStatus.values)
-          // Only this builder closure rebuilds — not the whole Row,
-          // and not the expensive siblings.
-          ValueListenableBuilder<OrderStatus?>(
-            valueListenable: _selected,
-            builder: (context, selected, _) => FilterChip(
-              label: Text(status.label),
-              selected: selected == status,
-              onSelected: (on) => _selected.value = on ? status : null,
-            ),
-          ),
+        // State flows down as a value...
+        CartBadge(count: _items.length),
+        // ...and events flow up as a callback.
+        Expanded(child: ProductList(onAdd: _add)),
       ],
     );
   }
 }
 ```
 
-**The equality trap.** `ValueNotifier` fires only when `value != oldValue`. With a mutable object, mutating in place changes nothing by `==`, so **no notification is sent**:
+**This is genuinely the right answer for small apps and local flows.** Do not add a library until the passing-down becomes painful.
+
+### 3.3 ValueNotifier
+
+When you want a value that widgets can listen to without rebuilding everything, `ValueNotifier` is the smallest tool that works.
 
 ```dart
-final notifier = ValueNotifier<List<String>>([]);
+// A value that notifies listeners when it changes.
+final cartCount = ValueNotifier<int>(0);
 
-notifier.value.add('x');          // BROKEN: same List instance, no notification
-notifier.value = [...notifier.value, 'x'];   // CORRECT: a new instance
+// Only this builder rebuilds when the value changes.
+ValueListenableBuilder<int>(
+  valueListenable: cartCount,
+  builder: (context, count, child) => Badge(label: Text('$count')),
+)
+
+// Elsewhere:
+cartCount.value++;
 ```
 
-This is why immutability and state management go together. Replace, never mutate.
-
-**`ChangeNotifier`** is the multi-field version — you call `notifyListeners()` manually. It is simple and ships with Flutter, but it is mutable by design, which makes it easy to forget a notification and hard to reason about history.
-
-**`StateNotifier`** (from the `state_notifier` package) was the Riverpod 1.x standard: an immutable-state notifier with a protected setter. **In Riverpod 2.x and later it is superseded by `Notifier` and `AsyncNotifier`**, which do the same job with better type inference and no extra dependency. You will still meet `StateNotifier` in existing codebases, so it is worth recognising:
+`ChangeNotifier` is the same idea for a whole object rather than a single value:
 
 ```dart
-// Legacy pattern — recognise it, but prefer `Notifier` in new code.
-class CounterNotifier extends StateNotifier<int> {
-  CounterNotifier() : super(0);
+class CartModel extends ChangeNotifier {
+  final List<Product> _items = [];
 
-  // `state` is protected: only this class can set it.
-  // Assigning a new value notifies listeners automatically.
-  void increment() => state = state + 1;
+  // Expose a read-only view so callers cannot mutate the list directly.
+  List<Product> get items => List.unmodifiable(_items);
+  double get total => _items.fold(0, (sum, p) => sum + p.price);
+
+  void add(Product product) {
+    _items.add(product);
+    notifyListeners();      // nothing updates without this
+  }
 }
 ```
+
+#### Common mistakes
+
+- **Forgetting `notifyListeners()`.** The data changes and the UI does not. This is the single most common `ChangeNotifier` bug.
+- **Forgetting to `dispose()`.** A notifier created in a `State` must be disposed, or its listeners leak.
+- **Mutating the list you handed out.** If `items` returns the internal list directly, callers can modify it behind your back and no notification fires. `List.unmodifiable` prevents it.
 
 ---
 
-## Part 2: Riverpod in Production
+## Part 2 — Intermediate: Riverpod
 
-Riverpod is the primary standard used throughout this masterclass. The reasons are concrete: providers are **compile-time safe** (no runtime `ProviderNotFoundException`), **testable without a widget tree**, **composable** (`ref.watch` one provider from another), and **independent of `BuildContext`**, which means your business logic is plain Dart.
+Riverpod is the state management solution recommended for most new Flutter apps. It solves the two problems above — sharing state and rebuilding only what changed — without needing a `BuildContext` to read state.
 
-The examples below use the explicit (non-generated) API, which is stable across Riverpod 2.x and 3.x. The `@riverpod` code-generation syntax produces the same providers with less boilerplate; adopt it once the concepts are clear.
+### 3.4 Setup
 
-### 3.4 Setup and Provider Types
+```yaml
+dependencies:
+  flutter_riverpod: ^2.5.1
+```
+
+Wrap your app once:
 
 ```dart
 void main() {
-  // ProviderScope holds the state of every provider. One at the root.
-  runApp(const ProviderScope(child: MyApp()));
+  runApp(
+    // ProviderScope stores the state of every provider.
+    const ProviderScope(child: MyApp()),
+  );
 }
 ```
 
-**The provider types you will actually use:**
+### 3.5 Providers
+
+A **provider** is a declaration of a piece of state, written at the top level of a file. It is not a global variable — Riverpod stores the actual value inside `ProviderScope`, so tests get a fresh one.
+
+The types you need:
 
 ```dart
-// 1. Provider — a dependency that never changes. Ideal for services.
-final apiClientProvider = Provider<ApiClient>((ref) {
-  final client = ApiClient(baseUrl: 'https://api.example.com');
-  // onDispose runs when the provider is destroyed. Clean up here.
-  ref.onDispose(client.close);
-  return client;
+// Provider: a value that never changes. Use for services and repositories.
+final repositoryProvider = Provider<OrderRepository>((ref) {
+  return OrderRepository(ref.watch(apiClientProvider));
 });
 
-final orderServiceProvider = Provider<OrderService>((ref) {
-  // ref.watch composes providers. If apiClient is ever replaced,
-  // this provider rebuilds automatically.
-  return OrderService(ref.watch(apiClientProvider));
+// FutureProvider: a value loaded asynchronously.
+final ordersProvider = FutureProvider<List<Order>>((ref) async {
+  return ref.watch(repositoryProvider).fetchOrders();
 });
 
-// 2. FutureProvider — async data with loading/error states handled for you.
-//    `family` parameterises a provider by an argument.
-//    `autoDispose` destroys the state when nothing is listening — essential
-//    for screen-scoped data, or you leak every order you ever viewed.
-final orderDetailProvider =
-    FutureProvider.autoDispose.family<Order, String>((ref, orderId) async {
-  // keepAlive prevents disposal while a request is in flight or briefly after.
-  final link = ref.keepAlive();
-  ref.onDispose(link.close);
-
-  return ref.watch(orderServiceProvider).fetchOrder(orderId);
+// StreamProvider: a value that arrives repeatedly over time.
+final ordersStreamProvider = StreamProvider<List<Order>>((ref) {
+  return ref.watch(repositoryProvider).watchOrders();
 });
 
-// 3. StreamProvider — for real-time sources.
-final connectivityProvider = StreamProvider<bool>((ref) {
-  return ref.watch(connectivityMonitorProvider).onChanged;
-});
-
-// 4. NotifierProvider — mutable state with methods. The workhorse.
+// NotifierProvider: state plus the methods that change it.
 final cartProvider = NotifierProvider<CartNotifier, CartState>(CartNotifier.new);
-
-// 5. AsyncNotifierProvider — the same, for state that loads asynchronously.
-final ordersProvider =
-    AsyncNotifierProvider<OrdersNotifier, List<Order>>(OrdersNotifier.new);
 ```
 
-### 3.5 A Production `Notifier` with Immutable State
+### 3.6 Reading Providers in Widgets
+
+Use `ConsumerWidget` instead of `StatelessWidget`. It gives you a `ref`:
 
 ```dart
-/// Immutable state. In a real project generate this with `freezed`;
-/// written out here so the contract is visible.
+class CartBadge extends ConsumerWidget {
+  const CartBadge({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    // watch: read the value AND rebuild when it changes.
+    final count = ref.watch(cartProvider).items.length;
+
+    return Badge(label: Text('$count'));
+  }
+}
+```
+
+The three ways to read, and when to use each:
+
+- **`ref.watch(...)`** — in `build`, when the widget should rebuild on change. This is the default.
+- **`ref.read(...)`** — in callbacks like `onPressed`, for a one-off read. Never in `build`.
+- **`ref.listen(...)`** — in `build`, to run a side effect such as showing a snackbar, without rebuilding.
+
+```dart
+ElevatedButton(
+  // read, not watch: this is a one-off action, not a subscription.
+  onPressed: () => ref.read(cartProvider.notifier).add(product),
+  child: const Text('Add to cart'),
+)
+```
+
+```dart
+// Side effects go in listen, never in build.
+ref.listen<CartState>(cartProvider, (previous, next) {
+  if (next.items.length > (previous?.items.length ?? 0)) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Added to cart')),
+    );
+  }
+});
+```
+
+For a stateful widget, use `ConsumerStatefulWidget` and `ConsumerState`, which give you `ref` as a field.
+
+#### Common mistakes
+
+- **Calling `ref.watch` inside a callback.** It only subscribes correctly during `build`. In an `onPressed`, use `ref.read`.
+- **Calling `ref.read` in `build`.** It gets the value once and never updates, so your UI silently goes stale.
+- **Showing a dialog or snackbar inside `build`.** `build` can run many times. Side effects belong in `ref.listen`.
+
+### 3.7 Writing a Notifier
+
+A `Notifier` holds state and the methods that change it. The state is immutable — you replace it rather than editing it, which is why `copyWith` from Module 1 matters.
+
+```dart
 class CartState {
-  const CartState({this.lines = const [], this.coupon});
+  const CartState({this.items = const []});
 
-  final List<CartLine> lines;
-  final String? coupon;
+  final List<Product> items;
 
-  Money get subtotal => lines.fold(
-        const Money.zero('INR'),
-        (sum, line) => sum + line.lineTotal,
-      );
+  double get total => items.fold(0, (sum, p) => sum + p.price);
 
-  bool get isEmpty => lines.isEmpty;
-
-  CartState copyWith({List<CartLine>? lines, String? coupon}) =>
-      CartState(lines: lines ?? this.lines, coupon: coupon ?? this.coupon);
-
-  @override
-  bool operator ==(Object other) =>
-      other is CartState &&
-      listEquals(other.lines, lines) &&
-      other.coupon == coupon;
-
-  @override
-  int get hashCode => Object.hash(Object.hashAll(lines), coupon);
+  CartState copyWith({List<Product>? items}) =>
+      CartState(items: items ?? this.items);
 }
 
 class CartNotifier extends Notifier<CartState> {
   @override
-  CartState build() {
-    // `build` sets the INITIAL state and may read other providers.
-    // It re-runs whenever a watched dependency changes.
-    return const CartState();
-  }
+  CartState build() => const CartState();      // the initial state
 
   void add(Product product) {
-    final existing = state.lines.indexWhere((l) => l.sku == product.sku);
-
-    // Always produce a NEW list and a NEW state object. Riverpod compares
-    // with `==`, so mutating `state.lines` in place would notify nobody.
-    final updated = [...state.lines];
-    if (existing >= 0) {
-      updated[existing] = updated[existing].withQuantity(
-        updated[existing].quantity + 1,
-      );
-    } else {
-      updated.add(CartLine.fromProduct(product));
-    }
-
-    state = state.copyWith(lines: updated);
+    // Build a NEW list. Mutating the old one would not be detected,
+    // because Riverpod compares old state to new.
+    state = state.copyWith(items: [...state.items, product]);
   }
 
-  void remove(String sku) {
+  void remove(String productId) {
     state = state.copyWith(
-      lines: state.lines.where((l) => l.sku != sku).toList(),
+      items: state.items.where((p) => p.id != productId).toList(),
     );
   }
-
-  void clear() => state = const CartState();
 }
 ```
 
-### 3.6 An `AsyncNotifier` — Loading, Errors and Optimistic Updates
+**The critical rule: always assign a new object to `state`.** `state.items.add(product)` changes the existing list, so the old and new state are the same object, and Riverpod sees no change. Nothing rebuilds.
 
-`AsyncValue<T>` is Riverpod's sealed union of loading, data and error. It makes the three-state problem from Module 1 impossible to get wrong.
+---
+
+## Part 3 — Advanced: Async State and Performance
+
+### 3.8 AsyncNotifier
+
+Most real state is loaded from somewhere, which means it has three possible conditions: loading, data, or error. `AsyncValue` models exactly that, and `AsyncNotifier` manages it.
 
 ```dart
 class OrdersNotifier extends AsyncNotifier<List<Order>> {
   @override
   Future<List<Order>> build() async {
-    // Throwing here is fine — Riverpod converts it into AsyncError.
-    // Loading state is handled automatically while this future runs.
-    final customerId = ref.watch(currentUserProvider).id;
-    return ref.watch(orderServiceProvider).fetchOrders(customerId);
+    // Riverpod wraps this in AsyncValue automatically: loading while it
+    // runs, data on success, error if it throws.
+    return ref.watch(repositoryProvider).fetchOrders();
   }
 
-  /// Pull-to-refresh. `guard` runs the callback and wraps the result in
-  /// AsyncData, or any throw in AsyncError — no try/catch needed.
   Future<void> refresh() async {
     state = const AsyncValue.loading();
-    state = await AsyncValue.guard(() async {
-      final customerId = ref.read(currentUserProvider).id;
-      return ref.read(orderServiceProvider).fetchOrders(customerId);
-    });
+    // guard() catches errors and converts them into AsyncValue.error,
+    // so you never need a try/catch here.
+    state = await AsyncValue.guard(
+      () => ref.read(repositoryProvider).fetchOrders(),
+    );
   }
 
-  /// Optimistic update: show the change immediately, roll back on failure.
-  Future<void> cancel(String orderId) async {
-    final previous = state;
+  Future<void> markShipped(String id) async {
+    final previous = state.valueOrNull ?? [];
 
-    // `valueOrNull` is null while loading — nothing to update optimistically.
-    final current = state.valueOrNull;
-    if (current == null) return;
-
+    // Optimistic update: show the change immediately...
     state = AsyncValue.data([
-      for (final o in current)
-        if (o.id == orderId) o.copyWith(status: OrderStatus.cancelled) else o,
+      for (final o in previous)
+        if (o.id == id) o.copyWith(status: OrderStatus.shipped) else o,
     ]);
 
     try {
-      await ref.read(orderServiceProvider).cancelOrder(orderId);
-    } catch (e) {
-      state = previous;    // roll back to exactly what the user saw before
-      rethrow;
+      await ref.read(repositoryProvider).markShipped(id);
+    } catch (e, st) {
+      state = AsyncValue.error(e, st);   // ...and roll back on failure
     }
   }
 }
+
+final ordersProvider =
+    AsyncNotifierProvider<OrdersNotifier, List<Order>>(OrdersNotifier.new);
 ```
 
-### 3.7 Consuming Providers in Widgets
+Rendering it is exhaustive, so you cannot forget a case:
 
 ```dart
-class OrdersScreen extends ConsumerWidget {
-  const OrdersScreen({super.key});
+@override
+Widget build(BuildContext context, WidgetRef ref) {
+  final orders = ref.watch(ordersProvider);
 
-  // ConsumerWidget gives you a `WidgetRef` alongside the BuildContext.
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final ordersAsync = ref.watch(ordersProvider);
+  return orders.when(
+    loading: () => const Center(child: CircularProgressIndicator()),
+    error: (error, stackTrace) => ErrorView(message: '$error'),
+    data: (orders) => OrderList(orders: orders),
+  );
+}
+```
 
-    // ref.listen runs SIDE EFFECTS on change — navigation, snackbars, dialogs.
-    // Never do these inside build itself.
-    ref.listen<AsyncValue<List<Order>>>(ordersProvider, (previous, next) {
-      if (next case AsyncError(:final error)) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('Failed: $error')));
+For a refresh that should keep showing old data rather than flashing a spinner, check `isLoading` against the existing value instead of using `when`.
+
+### 3.9 Rebuilding Less with select
+
+`ref.watch(cartProvider)` rebuilds whenever **any** part of the cart changes. If a widget only needs the count, that is wasteful.
+
+`select` narrows the subscription:
+
+```dart
+// Rebuilds only when the LENGTH changes, not when a price updates.
+final count = ref.watch(cartProvider.select((cart) => cart.items.length));
+```
+
+This is the main performance lever in Riverpod. Reach for it when a widget rebuilds more often than its displayed data changes.
+
+### 3.10 autoDispose and family
+
+**`autoDispose`** destroys the state when nothing is listening any more. Use it for screen-specific state, so leaving a screen does not leave its data in memory:
+
+```dart
+final orderDetailProvider =
+    FutureProvider.autoDispose.family<Order, String>((ref, orderId) async {
+  // keepAlive prevents disposal while a request is in flight, so a quick
+  // back-and-forth does not cancel and restart the load.
+  final link = ref.keepAlive();
+  Timer(const Duration(minutes: 5), link.close);
+
+  return ref.watch(repositoryProvider).fetchOrder(orderId);
+});
+```
+
+**`family`** creates a separate provider per argument — one per order id, here. Combined, they are how detail screens are usually built.
+
+```dart
+// In the widget:
+final order = ref.watch(orderDetailProvider('order-123'));
+```
+
+Keep family arguments simple — a string or an int. A complex object needs correct `==` and `hashCode`, or you will silently create a new provider on every build.
+
+### 3.11 How BLoC Compares
+
+BLoC is the other widely used option, and it is common in larger teams. It models everything as events going in and states coming out.
+
+```dart
+sealed class OrdersEvent {}
+class OrdersRequested extends OrdersEvent {}
+
+class OrdersBloc extends Bloc<OrdersEvent, OrdersState> {
+  OrdersBloc(this._repository) : super(const OrdersLoading()) {
+    on<OrdersRequested>((event, emit) async {
+      emit(const OrdersLoading());
+      try {
+        emit(OrdersLoaded(await _repository.fetchOrders()));
+      } catch (e) {
+        emit(OrdersFailed('$e'));
       }
     });
-
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Orders'),
-        actions: const [_CartBadge()],
-      ),
-      body: RefreshIndicator(
-        onRefresh: () => ref.read(ordersProvider.notifier).refresh(),
-        child: switch (ordersAsync) {
-          AsyncLoading() => const Center(child: CircularProgressIndicator()),
-          AsyncError(:final error) => ErrorView(
-              message: '$error',
-              onRetry: () => ref.invalidate(ordersProvider),
-            ),
-          AsyncData(value: final orders) when orders.isEmpty =>
-            const EmptyView(message: 'No orders yet'),
-          AsyncData(value: final orders) => ListView.builder(
-              itemCount: orders.length,
-              itemBuilder: (_, i) => OrderTile(order: orders[i]),
-            ),
-        },
-      ),
-    );
   }
-}
 
-/// `select` is the granularity tool: this widget rebuilds ONLY when the
-/// item count changes, not when any other part of the cart changes.
-class _CartBadge extends ConsumerWidget {
-  const _CartBadge();
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final count = ref.watch(cartProvider.select((cart) => cart.lines.length));
-    return Badge(label: Text('$count'), child: const Icon(Icons.shopping_cart));
-  }
+  final OrderRepository _repository;
 }
 ```
 
-#### Pitfalls and best practices
+How to choose:
 
-- **`ref.watch` in `build`, `ref.read` in callbacks.** `watch` subscribes; using it inside an `onPressed` creates a subscription that never updates and may throw. `read` takes a one-off snapshot; using it in `build` means your UI silently stops updating. This one distinction causes most Riverpod bugs.
-- **Use `.select()` for anything reading one field of a large state object.** Without it, the widget rebuilds on every unrelated change to that object.
-- **Default to `autoDispose` for screen-scoped providers.** Riverpod keeps provider state alive for the app's lifetime otherwise, which is a memory leak dressed as a cache.
-- **Never mutate state in place.** `state.lines.add(x)` changes the list but leaves `state` identical by reference, so `==` sees no change and no widget rebuilds. Always assign a new object.
-- **Keep `build()` pure.** No navigation, no snackbars, no analytics calls. Side effects belong in `ref.listen` or in event handlers.
+- **Riverpod** is less code for the same result, has compile-time safety, and does not need `BuildContext`. It is the better default for most apps and all small ones.
+- **BLoC** gives you an explicit, auditable event log, which large teams value for traceability and which makes complex flows easier to trace. It costs noticeably more boilerplate.
 
----
+Both are good. **The expensive mistake is mixing several approaches in one codebase** — pick one and apply it consistently.
 
-## Part 3: The BLoC Alternative
+#### Common mistakes
 
-BLoC is the other mainstream standard, and the better fit for teams that want an explicit, auditable event log — each state change traces back to a named event, which makes `BlocObserver` logging and time-travel debugging straightforward.
-
-**The model:** UI dispatches an **Event** → the **Bloc** maps it to a new **State** → the UI rebuilds. State is immutable; transitions are explicit.
-
-```dart
-// --- Events ---
-sealed class OrdersEvent {
-  const OrdersEvent();
-}
-
-final class OrdersRequested extends OrdersEvent {
-  const OrdersRequested();
-}
-
-final class OrderCancelled extends OrdersEvent {
-  const OrderCancelled(this.orderId);
-  final String orderId;
-}
-
-// --- State ---
-sealed class OrdersState {
-  const OrdersState();
-}
-
-final class OrdersLoading extends OrdersState {
-  const OrdersLoading();
-}
-
-final class OrdersLoaded extends OrdersState {
-  const OrdersLoaded(this.orders);
-  final List<Order> orders;
-}
-
-final class OrdersFailed extends OrdersState {
-  const OrdersFailed(this.message);
-  final String message;
-}
-
-// --- Bloc ---
-class OrdersBloc extends Bloc<OrdersEvent, OrdersState> {
-  OrdersBloc(this._service) : super(const OrdersLoading()) {
-    on<OrdersRequested>(_onRequested);
-    // `transformer` controls concurrency: droppable() ignores a new event
-    // while one is in flight — the standard fix for double-tap submissions.
-    on<OrderCancelled>(_onCancelled, transformer: droppable());
-  }
-
-  final OrderService _service;
-
-  Future<void> _onRequested(
-    OrdersRequested event,
-    Emitter<OrdersState> emit,
-  ) async {
-    emit(const OrdersLoading());
-    final result = await _service.fetchOrders('me');
-    emit(switch (result) {
-      Success(data: final orders) => OrdersLoaded(orders),
-      Failure(error: final e) => OrdersFailed('$e'),
-      Loading() => const OrdersLoading(),
-    });
-  }
-
-  Future<void> _onCancelled(
-    OrderCancelled event,
-    Emitter<OrdersState> emit,
-  ) async {
-    if (state case OrdersLoaded(orders: final orders)) {
-      await _service.cancelOrder(event.orderId);
-      emit(OrdersLoaded([
-        for (final o in orders)
-          if (o.id == event.orderId)
-            o.copyWith(status: OrderStatus.cancelled)
-          else
-            o,
-      ]));
-    }
-  }
-}
-
-// --- UI ---
-class OrdersView extends StatelessWidget {
-  const OrdersView({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    return BlocBuilder<OrdersBloc, OrdersState>(
-      // buildWhen is BLoC's equivalent of `select` — skip rebuilds you
-      // do not need. Without it, every emitted state rebuilds this subtree.
-      buildWhen: (prev, next) => prev != next,
-      builder: (context, state) => switch (state) {
-        OrdersLoading() => const Center(child: CircularProgressIndicator()),
-        OrdersFailed(message: final m) => ErrorView(message: m),
-        OrdersLoaded(orders: final orders) => ListView.builder(
-            itemCount: orders.length,
-            itemBuilder: (_, i) => OrderTile(order: orders[i]),
-          ),
-      },
-    );
-  }
-}
-```
-
-**`Cubit` is BLoC without events** — you call methods that emit directly. It removes most of the boilerplate above and is the right default unless you specifically want the event log.
-
-#### Choosing between them
-
-- **Riverpod** suits apps with lots of derived and async data — caching, dependency composition, parameterised queries. Less boilerplate, no `BuildContext` coupling, excellent testability.
-- **BLoC** suits large teams and regulated domains where an explicit, traceable event stream is worth the extra code, and where a strict, uniform convention matters more than terseness.
-- **Both are correct choices.** What is *not* correct is mixing three approaches in one codebase, or putting business logic in widgets.
-
-#### Pitfalls and best practices
-
-- **`emit` after a Bloc is closed throws.** Check `isClosed` in long-running async handlers, or use `emit.isDone`.
-- **Blocs must not call other blocs.** Cross-bloc coordination belongs in the repository layer, or in a `BlocListener` at the UI boundary. Chaining blocs produces cycles that are very hard to debug.
-- **State classes need value equality.** Without `==`/`hashCode` (or `freezed`/`Equatable`), every `emit` of an equivalent state triggers a rebuild, because `BlocBuilder` compares with `==`.
+- **Putting business logic in widgets.** A notifier or bloc should be testable with no widgets involved at all. If testing your logic needs `pumpWidget`, the logic is in the wrong place.
+- **One giant provider for the whole app.** Every change then rebuilds everything that watches it. Split state by feature.
+- **Forgetting `autoDispose` on screen state.** Without it, every screen the user visits keeps its data for the lifetime of the app.
 
 ---
 
 ## Module 3 Recap
 
-- **`InheritedWidget` is O(1) lookup plus targeted dependent invalidation.** `updateShouldNotify` is the lever that decides who rebuilds.
-- **`InheritedNotifier` combines that with `Listenable`,** letting data change without rebuilding the provider.
-- **`ValueNotifier` is the right tool for a single piece of local state** — do not reach for a library when a notifier will do.
-- **`StateNotifier` is legacy; `Notifier`/`AsyncNotifier` replace it** in Riverpod 2 and later.
-- **Immutability is not optional.** Every one of these systems detects change with `==`. Mutating in place means no rebuild.
-- **`watch` to subscribe, `read` for one-off, `listen` for side effects, `select` for granularity.**
+**The basics:**
 
-**Next up — Module 4: Routing & Navigation**, where the same declarative principles apply to the navigation stack itself.
+- Lifting state up is the right answer for small apps — do not add a library too early.
+- `ValueNotifier` and `ChangeNotifier` for simple shared values; always `notifyListeners()` and always `dispose()`.
+
+**Riverpod:**
+
+- `ProviderScope` once at the root; providers declared at the top level.
+- `watch` in `build`, `read` in callbacks, `listen` for side effects.
+- State is immutable: assign a new object, never mutate the old one.
+
+**Going deeper:**
+
+- `AsyncNotifier` plus `AsyncValue.guard` for loading, data and error.
+- `select` to narrow rebuilds; `autoDispose` and `family` for screen state.
+- Riverpod for less boilerplate, BLoC for explicit event traceability — pick one.
+
+**Next up — Module 4: Routing & Navigation**, where these screens get connected.

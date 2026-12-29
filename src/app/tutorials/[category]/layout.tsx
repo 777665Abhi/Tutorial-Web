@@ -1,5 +1,5 @@
-import Link from 'next/link';
-import { getTopicsForCategory, Topic } from '@/lib/content';
+import { getTopicsForCategory } from '@/lib/content';
+import SidebarNav from './SidebarNav';
 import './category.css';
 
 export default async function CategoryLayout({
@@ -10,7 +10,7 @@ export default async function CategoryLayout({
   params: { category: string };
 }) {
   const topics = getTopicsForCategory(params.category);
-  
+
   const formatCategoryName = (cat: string) => {
     return cat.split('-').map(word => word.charAt(0).toUpperCase() + word.slice(1)).join(' ');
   };
@@ -22,20 +22,7 @@ export default async function CategoryLayout({
         <h3 className="text-gradient" style={{ marginBottom: '1.5rem', paddingLeft: '1rem', fontSize: '1.2rem' }}>
           {formatCategoryName(params.category)}
         </h3>
-        <ul style={{ listStyle: 'none' }}>
-          <li>
-            <Link href={`/tutorials/${params.category}`} className="sidebar-link">
-              Course Home
-            </Link>
-          </li>
-          {topics.map((topic: Topic) => (
-            <li key={topic.slug}>
-              <Link href={`/tutorials/${params.category}/${topic.slug}`} className="sidebar-link">
-                {topic.title}
-              </Link>
-            </li>
-          ))}
-        </ul>
+        <SidebarNav category={params.category} topics={topics} />
       </aside>
 
       {/* Main Content Area */}

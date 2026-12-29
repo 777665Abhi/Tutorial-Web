@@ -1,222 +1,193 @@
 ---
 title: "Module 7: Testing, Optimization & Deployment"
-description: "Unit, widget, golden and integration tests, rebuild and raster performance tuning with DevTools, and build flavors for the App Store and Play Store."
+description: "Write unit, widget and integration tests, find and fix performance problems with DevTools, set up flavors, and ship to both stores."
 ---
 
-This module closes the loop: proving the app works, making it fast enough that users do not notice it working, and getting it onto two stores with the right configuration for each environment.
+The app works on your device. This module covers everything between that and a release users trust.
+
+**How this module is organised:**
+
+- **Part 1 is for beginners.** What to test, and writing unit and widget tests.
+- **Part 2 is intermediate.** Finding and fixing real performance problems.
+- **Part 3 is advanced.** Flavors, build configuration and shipping.
 
 ---
 
-## Part 1: Testing
+## Part 1 — Beginner: Testing
 
-Flutter's test pyramid has four tiers, and the cost difference between them is large enough that where you spend effort matters.
+### 7.1 The Three Kinds of Test
 
-- **Unit tests** — plain Dart, milliseconds each. Business logic, notifiers, repositories, parsers. This is where most of your tests should live.
-- **Widget tests** — a single widget or screen in a headless test environment. Fast (no device), and they cover the rendering and interaction that unit tests cannot.
-- **Golden tests** — widget tests that assert against a reference image. They catch visual regressions nothing else will.
-- **Integration tests** — the real app on a real device or emulator. Slow and flaky by nature, so reserve them for a handful of critical user journeys.
+Flutter gives you three levels, and they trade speed against realism:
 
-### 7.1 Unit Testing
+- **Unit tests** — plain Dart, no UI. Milliseconds each. Test logic, parsing, notifiers and repositories.
+- **Widget tests** — render widgets in a test environment, no device needed. Tens of milliseconds. Test that a screen shows the right thing and responds to taps.
+- **Integration tests** — the real app on a real device or emulator. Seconds or minutes. Test complete journeys.
+
+Write mostly unit tests, a solid layer of widget tests, and a handful of integration tests for the critical paths. That shape keeps the suite fast enough that you actually run it.
+
+### 7.2 Unit Tests
 
 ```dart
-// test/order_notifier_test.dart
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mocktail/mocktail.dart';
-import 'package:riverpod/riverpod.dart';
-
-class MockOrderService extends Mock implements OrderService {}
 
 void main() {
-  late MockOrderService service;
-  late ProviderContainer container;
+  group('Order.fromJson', () {
+    test('parses a well-formed payload', () {
+      final order = Order.fromJson({
+        'id': 'A1',
+        'total': 19.99,
+        'created_at': '2024-01-15T10:00:00Z',
+      });
 
-  setUp(() {
-    service = MockOrderService();
-
-    // ProviderContainer tests Riverpod providers WITHOUT a widget tree —
-    // this is the main reason Riverpod logic is pleasant to test.
-    container = ProviderContainer(
-      overrides: [orderServiceProvider.overrideWithValue(service)],
-    );
-    // Always dispose the container, or providers leak between tests.
-    addTearDown(container.dispose);
-  });
-
-  group('OrdersNotifier', () {
-    test('emits data when the service succeeds', () async {
-      final orders = [_anOrder(id: 'ord_1')];
-      when(() => service.fetchOrders(any())).thenAnswer((_) async => orders);
-
-      // `.future` awaits the AsyncNotifier's first build.
-      final result = await container.read(ordersProvider.future);
-
-      expect(result, orders);
-      verify(() => service.fetchOrders(any())).called(1);
+      expect(order.id, 'A1');
+      expect(order.total, 19.99);
     });
 
-    test('emits AsyncError when the service throws', () async {
-      when(() => service.fetchOrders(any()))
-          .thenThrow(const NetworkFailure());
+    test('falls back when total arrives as a string', () {
+      // The behaviour that stops a real crash — worth its own test.
+      final order = Order.fromJson({
+        'id': 'A1',
+        'total': '19.99',
+        'created_at': '2024-01-15T10:00:00Z',
+      });
 
-      await expectLater(
-        container.read(ordersProvider.future),
-        throwsA(isA<NetworkFailure>()),
-      );
-      expect(container.read(ordersProvider), isA<AsyncError<List<Order>>>());
-    });
-
-    test('rolls back an optimistic cancel when the request fails', () async {
-      final order = _anOrder(id: 'ord_1', status: OrderStatus.pending);
-      when(() => service.fetchOrders(any())).thenAnswer((_) async => [order]);
-      when(() => service.cancelOrder(any())).thenThrow(const NetworkFailure());
-
-      await container.read(ordersProvider.future);
-      final notifier = container.read(ordersProvider.notifier);
-
-      await expectLater(notifier.cancel('ord_1'), throwsA(isA<NetworkFailure>()));
-
-      // The point of the test: state must be exactly what it was before.
-      expect(
-        container.read(ordersProvider).requireValue.single.status,
-        OrderStatus.pending,
-      );
+      expect(order.total, 19.99);
     });
   });
 }
 ```
 
-### 7.2 Widget Testing
+Testing a notifier needs no widgets at all, which is the payoff of keeping logic out of the UI:
 
 ```dart
-// test/orders_screen_test.dart
-void main() {
-  // Helper that wraps the widget under test in everything it needs.
-  // Factoring this out is what keeps widget tests readable.
-  Widget harness(Widget child, {List<Override> overrides = const []}) {
-    return ProviderScope(
-      overrides: overrides,
-      child: MaterialApp(home: child),
-    );
-  }
+test('adding a product updates the total', () {
+  final container = ProviderContainer();
+  addTearDown(container.dispose);      // always clean up
 
-  testWidgets('shows a spinner, then the order list', (tester) async {
-    final completer = Completer<List<Order>>();
-    final service = MockOrderService();
-    when(() => service.fetchOrders(any())).thenAnswer((_) => completer.future);
+  container.read(cartProvider.notifier).add(
+        const Product(id: 'p1', price: 10.0),
+      );
 
-    await tester.pumpWidget(harness(
-      const OrdersScreen(),
-      overrides: [orderServiceProvider.overrideWithValue(service)],
-    ));
-
-    // `pump` advances ONE frame. The future has not completed, so we
-    // are still in the loading state.
-    expect(find.byType(CircularProgressIndicator), findsOneWidget);
-
-    completer.complete([_anOrder(id: 'ord_1')]);
-
-    // `pumpAndSettle` pumps repeatedly until no frames are scheduled.
-    // It will TIME OUT on an infinite animation (a spinner that never
-    // goes away), so use plain `pump(duration)` in those cases.
-    await tester.pumpAndSettle();
-
-    expect(find.byType(CircularProgressIndicator), findsNothing);
-    expect(find.text('ord_1'), findsOneWidget);
-  });
-
-  testWidgets('tapping a tile navigates to the detail screen', (tester) async {
-    await tester.pumpWidget(harness(const OrdersScreen()));
-    await tester.pumpAndSettle();
-
-    await tester.tap(find.byType(OrderTile).first);
-    await tester.pumpAndSettle();
-
-    expect(find.byType(OrderDetailScreen), findsOneWidget);
-  });
-
-  testWidgets('scrolls to a far-off item', (tester) async {
-    await tester.pumpWidget(harness(const OrdersScreen()));
-    await tester.pumpAndSettle();
-
-    // `scrollUntilVisible` is required for lazily-built list items —
-    // offscreen items genuinely do not exist in the tree, so
-    // `find.text('ord_99')` would fail without scrolling first.
-    await tester.scrollUntilVisible(find.text('ord_99'), 200);
-    expect(find.text('ord_99'), findsOneWidget);
-  });
-}
-```
-
-**Golden tests** lock the rendered pixels:
-
-```dart
-testWidgets('order tile matches its golden', (tester) async {
-  await tester.pumpWidget(harness(OrderTile(order: _anOrder(id: 'ord_1'))));
-  await expectLater(
-    find.byType(OrderTile),
-    matchesGoldenFile('goldens/order_tile.png'),
-  );
+  expect(container.read(cartProvider).total, 10.0);
 });
-// Regenerate after an intentional change:  flutter test --update-goldens
 ```
 
-### 7.3 Integration Testing
+Use a **fake** — a small real class implementing your interface — rather than a mock where you can. Fakes are easier to read and break loudly when the interface changes.
 
 ```dart
-// integration_test/checkout_flow_test.dart
-import 'package:integration_test/integration_test.dart';
+class FakeOrderRepository implements OrderRepository {
+  FakeOrderRepository(this.orders);
 
+  final List<Order> orders;
+
+  @override
+  Future<List<Order>> getOrders({bool forceRefresh = false}) async => orders;
+}
+```
+
+### 7.3 Widget Tests
+
+```dart
+testWidgets('shows orders and reports taps', (tester) async {
+  String? tappedId;
+
+  // pumpWidget builds the widget tree.
+  await tester.pumpWidget(
+    MaterialApp(
+      home: OrderList(
+        orders: const [Order(id: 'A1', total: 10)],
+        onTap: (id) => tappedId = id,
+      ),
+    ),
+  );
+
+  expect(find.text('A1'), findsOneWidget);
+
+  await tester.tap(find.text('A1'));
+  await tester.pump();                 // process the tap and rebuild
+
+  expect(tappedId, 'A1');
+});
+```
+
+The two pump methods, and the difference that causes most confusion:
+
+- **`pump()`** advances one frame.
+- **`pumpAndSettle()`** keeps pumping until no animation is running.
+
+```dart
+// Needed after navigation or any animated transition.
+await tester.tap(find.byIcon(Icons.add));
+await tester.pumpAndSettle();
+```
+
+Testing a screen that uses Riverpod means overriding its providers:
+
+```dart
+await tester.pumpWidget(
+  ProviderScope(
+    overrides: [
+      repositoryProvider.overrideWithValue(FakeOrderRepository(testOrders)),
+    ],
+    child: const MaterialApp(home: OrdersScreen()),
+  ),
+);
+```
+
+#### Common mistakes
+
+- **`pumpAndSettle` on an infinite animation.** A looping spinner never settles, so the test hangs until it times out. Use `pump(Duration(...))` instead.
+- **Finding widgets by type when text would do.** `find.text('Save')` fails when the button's label changes, which is what you want. `find.byType(ElevatedButton)` passes even when the screen is wrong.
+- **Forgetting `await`.** Every `tester` call returns a `Future`. A missing `await` produces a test that passes for the wrong reason.
+
+### 7.4 Integration Tests
+
+```dart
+// integration_test/app_test.dart
 void main() {
-  // This binding is what makes the test drive the REAL app on a device.
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
-  testWidgets('a user can complete checkout end to end', (tester) async {
+  testWidgets('user can view an order', (tester) async {
     app.main();
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byKey(const Key('product_ord_1')));
+    await tester.tap(find.text('A1'));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byKey(const Key('add_to_cart')));
-    await tester.pumpAndSettle();
-
-    await tester.tap(find.byKey(const Key('checkout')));
-    await tester.pumpAndSettle();
-
-    expect(find.text('Order confirmed'), findsOneWidget);
+    expect(find.text('Order A1'), findsOneWidget);
   });
 }
-// Run on a connected device:  flutter test integration_test/
 ```
 
-#### Pitfalls and best practices
+```bash
+flutter test integration_test/app_test.dart
+```
 
-- **Add `Key`s to the widgets your integration tests drive.** `find.text('Submit')` breaks the moment someone changes the copy or you add localisation; `find.byKey(const Key('checkout'))` does not.
-- **`pumpAndSettle` hangs on infinite animations.** A looping loader or a repeating `AnimationController` never settles. Use `await tester.pump(const Duration(milliseconds: 300))` instead.
-- **Goldens are font- and platform-sensitive.** Generate them in CI on a single fixed platform, or they will fail on every machine but the one that made them.
-- **Test behaviour, not implementation.** Asserting that `setState` was called couples the test to the code; asserting that the list shows three rows after a successful fetch does not.
-- **Aim your effort at the bottom of the pyramid.** One integration test per critical journey, dozens of widget tests, hundreds of unit tests.
+Keep these few and focused on the journeys that would cost you money if they broke: sign in, checkout, the main flow.
 
 ---
 
-## Part 2: Performance Optimization
+## Part 2 — Intermediate: Performance
 
-### 7.4 Understanding Where Time Goes
+### 7.5 Measure First
 
-Flutter runs two threads you care about, and jank on each has a different cause and a different fix:
+Never optimise from a hunch. Two rules before you change anything:
 
-- **The UI thread** runs your Dart: `build`, `layout`, `paint` setup. Jank here means too much work in `build` — expensive computation, oversized rebuild scope, or synchronous JSON parsing.
-- **The raster thread** turns the resulting display list into pixels on the GPU. Jank here means expensive *rendering*: save layers from `Opacity` and clips, large blurs, overdraw, or shader compilation on first use.
-
-**Always profile in profile mode.** Debug mode has assertions, no AOT compilation and no tree shaking; its numbers are meaningless.
+- **Profile in profile mode**, never debug mode. Debug builds are unoptimised and can be ten times slower, so debug timings tell you nothing.
 
 ```bash
 flutter run --profile
 ```
 
-### 7.5 The Optimizations That Actually Matter, In Order
+- **Find the actual slow frame** before guessing. DevTools shows you which frames exceeded the budget and why.
 
-**1. `const` everywhere it is allowed.** A `const` widget is canonicalised, so `canUpdate` sees the identical instance and the entire subtree is skipped. Turn on the lints and let the analyser find them:
+A frame has about 16ms at 60fps, or 8ms at 120fps. Exceed it and the user sees jank.
+
+### 7.6 The Fixes That Actually Matter
+
+In rough order of how often they are the problem:
+
+**1. Use `const` constructors.** A `const` widget is created once and skipped during diffing. This is free and applies everywhere. Turn on the lint:
 
 ```yaml
 # analysis_options.yaml
@@ -224,264 +195,188 @@ linter:
   rules:
     - prefer_const_constructors
     - prefer_const_literals_to_create_immutables
-    - prefer_const_declarations
-    - use_build_context_synchronously
-    - avoid_unnecessary_containers
 ```
 
-**2. Shrink the rebuild scope.** This is the highest-leverage change in most apps — move state down, or wrap only the part that changes.
+**2. Use `ListView.builder`, not `ListView(children: ...)`.** The second builds every item up front, including thousands off screen.
+
+**3. Rebuild less.** A `setState` high in the tree rebuilds everything beneath it. Push state down to the smallest widget that needs it, or use `select` from Module 3 to narrow subscriptions.
+
+**4. Keep `build` cheap.** It runs often. No parsing, sorting or formatting inside it — compute once and store the result.
 
 ```dart
-// BEFORE: the whole screen rebuilds when the cart changes.
-class _BadState extends State<CartScreen> {
-  @override
-  Widget build(BuildContext context) {
-    final cart = ref.watch(cartProvider);
-    return Scaffold(
-      body: const ExpensiveProductGrid(),   // rebuilt for nothing
-      bottomNavigationBar: CartSummary(total: cart.subtotal),
-    );
-  }
+// BAD: sorts on every rebuild, many times a second during animation.
+Widget build(BuildContext context) {
+  final sorted = orders..sort((a, b) => a.total.compareTo(b.total));
+  return OrderList(sorted);
 }
 
-// AFTER: only the summary rebuilds. The grid is untouched.
-class _GoodState extends State<CartScreen> {
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      body: const ExpensiveProductGrid(),
-      bottomNavigationBar: Consumer(
-        builder: (context, ref, _) {
-          // `select` narrows further: rebuild only when the SUBTOTAL changes,
-          // not when a coupon code or any other cart field does.
-          final subtotal = ref.watch(cartProvider.select((c) => c.subtotal));
-          return CartSummary(total: subtotal);
-        },
-      ),
-    );
-  }
-}
+// GOOD: sort when the data changes, not when the UI redraws.
 ```
 
-**3. `RepaintBoundary` around independently-animating subtrees.** It gives the subtree its own compositor layer so its repaints do not dirty the rest of the screen. Use it for animations, custom painters and video players — but not everywhere, since each layer costs memory.
-
-**4. Keep `build` cheap.** It runs potentially 60–120 times a second. No sorting, no filtering, no `DateFormat` construction, no regex compilation inside `build`. Compute once and cache it in the notifier or in `initState`.
-
-**5. Images.** The most common memory problem in Flutter apps is decoding a 4000×3000 photo to display it at 120×120 — that is 48 MB of RAM for a thumbnail.
+**5. Move heavy computation off the main thread.** Parsing a large JSON payload blocks rendering:
 
 ```dart
-Image.network(
-  url,
-  // Decode at the size you will actually display, in physical pixels.
-  cacheWidth: (120 * MediaQuery.devicePixelRatioOf(context)).round(),
-  // Fade in from cache rather than popping in.
-  frameBuilder: (context, child, frame, wasSync) => wasSync
-      ? child
-      : AnimatedOpacity(
-          opacity: frame == null ? 0 : 1,
-          duration: const Duration(milliseconds: 200),
-          child: child,
-        ),
-)
-// In production use `cached_network_image`, which adds disk caching
-// and placeholder/error handling on top of this.
+final orders = await compute(parseOrders, responseBody);
 ```
 
-**6. Long lists.** `.builder` constructors, `itemExtent` where heights are uniform, and `const` tiles wherever the data allows.
+**6. Add `RepaintBoundary`** around constantly animating regions — but only after confirming with DevTools that they are the problem.
 
-### 7.6 Profiling with DevTools
+### 7.7 DevTools
 
-Launch DevTools from the `flutter run` output, or `dart devtools`.
-
-- **Performance view** — the frame chart. Any bar over the 16 ms line (at 60 Hz) is a dropped frame. The bar's colour tells you which thread to blame: blue for UI, green for raster.
-- **"Track widget builds"** (the Performance view's rebuild indicator, and the Widget Rebuild Profiler) — shows build counts per widget per frame. A widget rebuilding dozens of times when nothing visible changed is your target.
-- **CPU profiler** — flame chart of Dart execution. Record during the janky interaction, then look for the widest frames.
-- **Memory view** — take two heap snapshots either side of a navigation. If the pushed screen's `State` is still in the second snapshot after popping, you have a leak; the retaining-path view will show you which closure or listener is holding it.
-- **Flutter inspector** — select a widget and read its constraints, which is the fastest way to debug layout.
-
-Two on-device overlays are worth knowing:
-
-```dart
-// In main(), for a quick visual check without DevTools:
-debugPaintSizeEnabled = true;      // draws layout boxes
-debugRepaintRainbowEnabled = true; // recolours layers on each repaint —
-                                   // a constantly flashing area is repainting
-                                   // every frame and probably wants a boundary
+```bash
+flutter run --profile
+# then open the DevTools URL printed in the console
 ```
 
-**Shader compilation jank** — a stutter the *first* time an animation or transition plays, then never again — is worth knowing about specifically. Flutter's Impeller renderer compiles shaders ahead of time and largely eliminates it; it is the default on iOS and Android in current Flutter versions.
+What to use:
 
-#### Pitfalls and best practices
+- **Performance view** — the frame chart. Tall bars are slow frames. Click one to see whether the cost was in build, layout or paint.
+- **CPU profiler** — which functions consumed the time.
+- **Memory view** — growth over time. A line that only ever rises is a leak.
+- **Widget inspector** — the live tree, with "Highlight repaints" to see what is actually redrawing.
 
-- **Measure before optimising.** `const` and rebuild scope are free wins worth applying by default; everything else should follow a profile. Optimising an unmeasured guess usually makes code worse and performance unchanged.
-- **`Opacity`, `ClipRRect` and `BackdropFilter` force save layers.** In a scrolling list they are a reliable source of raster jank. Prefer alpha on a colour, `borderRadius` on a `BoxDecoration`, or a pre-blurred asset.
-- **Watch memory on image-heavy screens.** `cacheWidth`/`cacheHeight` typically cuts image memory by an order of magnitude.
+The most common leaks, all covered earlier in the course: an undisposed `AnimationController`, an uncancelled `StreamSubscription`, an undisposed `TextEditingController`, and a `ChangeNotifier` listener never removed.
 
 ---
 
-## Part 3: Flavors and Deployment
+## Part 3 — Advanced: Flavors and Shipping
 
-### 7.7 Why Flavors
+### 7.8 Why Flavors
 
-A flavor is a build variant — dev, staging, production — each with its own **bundle identifier**, **app name**, **icon** and **configuration**. Separate identifiers matter because they let all three install side by side on one device, which is the difference between a tester reporting a bug clearly and reporting it against the wrong build.
+A flavor is a build variant — development, staging, production — each with its own API URL, app name, icon and bundle id. Having separate ids is what lets you install all three on one device at once.
 
-### 7.8 Android Configuration
-
-In `android/app/build.gradle` (or `build.gradle.kts`):
+**Android** — in `android/app/build.gradle`:
 
 ```groovy
 android {
     flavorDimensions "env"
-
     productFlavors {
         dev {
             dimension "env"
-            // Appended to the base id — so dev and prod coexist on a device.
-            applicationIdSuffix ".dev"
-            versionNameSuffix "-dev"
+            applicationIdSuffix ".dev"       // a distinct app id
             resValue "string", "app_name", "Orders Dev"
-        }
-        staging {
-            dimension "env"
-            applicationIdSuffix ".staging"
-            versionNameSuffix "-staging"
-            resValue "string", "app_name", "Orders Staging"
         }
         prod {
             dimension "env"
             resValue "string", "app_name", "Orders"
         }
     }
-
-    signingConfigs {
-        release {
-            // Loaded from android/key.properties, which is GITIGNORED.
-            // Never commit a keystore or its passwords.
-            keyAlias keystoreProperties['keyAlias']
-            keyPassword keystoreProperties['keyPassword']
-            storeFile file(keystoreProperties['storeFile'])
-            storePassword keystoreProperties['storePassword']
-        }
-    }
-
-    buildTypes {
-        release {
-            signingConfig signingConfigs.release
-            minifyEnabled true          // R8: strips and obfuscates code
-            shrinkResources true        // removes unused resources
-        }
-    }
 }
 ```
 
-Then reference the flavor-provided name in `AndroidManifest.xml`:
+**iOS** uses Xcode schemes and configurations, one per flavor, each with its own bundle identifier.
 
-```xml
-<application android:label="@string/app_name" ... >
+Then:
+
+```bash
+flutter run --flavor dev
+flutter build appbundle --flavor prod
 ```
 
-### 7.9 iOS Configuration
+### 7.9 Compile-Time Configuration
 
-iOS flavors are **Xcode schemes plus build configurations**, which must be created in Xcode itself:
-
-1. In Xcode, duplicate the Debug/Release/Profile configurations into `Debug-dev`, `Release-dev`, and so on for each flavor.
-2. Create a scheme per flavor (`dev`, `staging`, `prod`) and point each at its configurations.
-3. Set `PRODUCT_BUNDLE_IDENTIFIER` per configuration (`com.example.orders.dev`), and add a `User-Defined` setting such as `APP_DISPLAY_NAME`.
-4. In `Info.plist`, set `CFBundleDisplayName` to `$(APP_DISPLAY_NAME)`.
-
-Flutter then matches `--flavor dev` to the scheme named `dev`.
-
-### 7.10 Compile-Time Configuration
-
-Do **not** branch on flavor with `if` statements at runtime — ship configuration in at build time instead.
+Never hard-code API keys or URLs in source. Pass them at build time:
 
 ```dart
-// lib/config/app_config.dart
 class AppConfig {
-  // String.fromEnvironment is a CONST constructor: the value is baked in
-  // at compile time and the tree shaker removes the unused branches.
-  static const environment =
-      String.fromEnvironment('ENV', defaultValue: 'dev');
-  static const apiBaseUrl = String.fromEnvironment('API_BASE_URL');
-  static const enableAnalytics =
-      bool.fromEnvironment('ENABLE_ANALYTICS', defaultValue: false);
+  // Read at COMPILE time. The default keeps local runs working.
+  static const apiUrl = String.fromEnvironment(
+    'API_URL',
+    defaultValue: 'https://dev-api.example.com',
+  );
 
-  static bool get isProduction => environment == 'prod';
-}
-```
-
-```json
-// config/prod.json — one file per environment, and secrets stay out of git
-{
-  "ENV": "prod",
-  "API_BASE_URL": "https://api.example.com",
-  "ENABLE_ANALYTICS": true
+  static const enableLogging = bool.fromEnvironment(
+    'ENABLE_LOGGING',
+    defaultValue: true,
+  );
 }
 ```
 
 ```bash
-# Run and build with that configuration
-flutter run --flavor dev --dart-define-from-file=config/dev.json
-flutter build appbundle --release \
-  --flavor prod --dart-define-from-file=config/prod.json
+flutter build apk --dart-define=API_URL=https://api.example.com \
+                  --dart-define=ENABLE_LOGGING=false
 ```
 
-Multiple entry points (`lib/main_dev.dart`, `lib/main_prod.dart`) are an alternative, each calling a shared `bootstrap()` with different arguments. Use them when flavors need genuinely different *initialisation* — a different Firebase project, say — rather than just different values.
-
-### 7.11 Shipping
+For many values, put them in a file and keep it out of version control:
 
 ```bash
-# --- Android ---
-# App Bundle is what Play Store requires; APK is for direct distribution.
-flutter build appbundle --release --flavor prod \
-  --dart-define-from-file=config/prod.json
-
-# Keep the obfuscation symbols — without them, crash reports are unreadable.
-flutter build appbundle --release --obfuscate --split-debug-info=build/symbols
-
-# --- iOS ---
-flutter build ipa --release --flavor prod \
-  --dart-define-from-file=config/prod.json
-# Then upload build/ios/ipa/*.ipa via Xcode Organizer or `xcrun altool`.
+flutter build apk --dart-define-from-file=config/prod.json
 ```
 
-**The pre-submission checklist worth actually running:**
+**`String.fromEnvironment` must be `const`.** Assigning it to a non-const variable silently gives you the default value instead — a bug that only shows up in release.
 
-- `flutter analyze` clean, and `flutter test` green.
-- Version bumped in `pubspec.yaml` (`version: 1.4.0+42` — the `+42` is the build number, and the stores reject a duplicate).
-- Release signing configured; the keystore and `key.properties` backed up somewhere other than the build machine. **Losing an Android keystore means you can never update that app listing again.**
-- `--obfuscate --split-debug-info` used, and the symbol files archived alongside the build so crash reports can be symbolicated.
-- Permissions in `AndroidManifest.xml` and `Info.plist` reduced to what you actually use, each with a clear usage description string — vague iOS permission strings are a common review rejection.
-- Privacy manifest (`PrivacyInfo.xcprivacy`) present for iOS, and the Play Data Safety form completed for Android.
-- App icons and splash screens generated for every flavor (`flutter_launcher_icons` and `flutter_native_splash` handle this per-flavor).
-- Tested on a physical low-end Android device, not just the simulator.
+A warning worth stating plainly: `--dart-define` values are compiled into the binary and **can be extracted from it**. They are right for URLs and feature flags, and wrong for anything that must stay secret. Real secrets belong on a server.
 
-#### Pitfalls and best practices
+### 7.10 Shipping
 
-- **Never commit keystores, `key.properties`, service-account JSON or `.env` files.** Add them to `.gitignore` on day one, before the first one exists. Rotating a leaked signing key is not possible.
-- **Obfuscate release builds, and keep the symbols.** `--obfuscate` without `--split-debug-info` gives you unreadable crash reports forever.
-- **Automate the release in CI** (GitHub Actions, Codemagic, Bitrise) with signing material in encrypted secrets. A release built from one developer's laptop is a single point of failure and an audit problem.
-- **Bump the build number every upload.** Both stores reject a build number they have already seen, usually after a twenty-minute upload.
+**Android:**
+
+```bash
+flutter build appbundle --release --flavor prod
+```
+
+Ship an App Bundle (`.aab`), not an APK. Google Play generates an optimised download per device, typically 15–20% smaller.
+
+Use **Play App Signing**. Google holds the app signing key and you hold an upload key, which can be reset if lost. Lose a self-managed app signing key and you can never update that app again.
+
+Keep signing credentials in `android/key.properties`, listed in `.gitignore`.
+
+**iOS:**
+
+```bash
+flutter build ipa --release --flavor prod
+```
+
+Then upload through Xcode or Transporter. Note that iOS requires a Mac.
+
+### 7.11 The Release Checklist
+
+Before every release:
+
+- Built in release mode and tested on a real device, not just the simulator.
+- Version incremented in `pubspec.yaml` (`version: 1.2.0+15` — name plus build number).
+- All `print` statements removed or behind `kDebugMode`.
+- No logging of tokens or personal data.
+- API URLs pointing at production, verified by actually checking.
+- App icons and splash screens set for both platforms.
+- Crash reporting wired up and confirmed to be receiving events.
+- Tested on a small screen and a large one, and with the system font size turned up.
+- Store listing data safety sections matching what the app actually collects.
+- Rolled out in stages, watching the crash rate before widening.
 
 ---
 
 ## Module 7 Recap
 
-- **Test in proportion:** many unit tests, plenty of widget tests, goldens for visual regressions, a few integration tests for critical journeys.
-- **Key your test targets; `pumpAndSettle` hangs on infinite animations.**
-- **Profile in profile mode.** UI-thread jank means expensive builds; raster-thread jank means expensive rendering.
-- **`const` and rebuild scope first**, then `RepaintBoundary`, image decode sizes and list laziness — then measure again.
-- **Flavors give each environment its own identifier, name and icon**, with configuration injected at compile time through `--dart-define-from-file`.
-- **Guard the signing material, obfuscate with symbols, and automate the release.**
+**Testing:**
+
+- Mostly unit tests, a layer of widget tests, a few integration tests.
+- `pump()` for one frame, `pumpAndSettle()` for animations — never on an infinite one.
+- Prefer fakes over mocks; override providers to inject them.
+
+**Performance:**
+
+- Profile in profile mode, and find the slow frame before changing anything.
+- `const` constructors, `ListView.builder`, rebuild less, keep `build` cheap.
+- `compute()` for heavy work; `RepaintBoundary` only where measured.
+- Dispose controllers and cancel subscriptions — the leaks are always the same few.
+
+**Shipping:**
+
+- Flavors with distinct app ids so builds coexist on one device.
+- `--dart-define` for configuration, never for secrets, and always `const`.
+- App Bundle with Play App Signing; stage the rollout.
 
 ---
 
 ## Where to Go Next
 
-You now have the complete path: Dart, the framework's three trees, state management, navigation, data, motion, and shipping. The natural next steps are the ones that compound on top:
+You now have the full picture: the language, the framework, state, navigation, data, polish and release.
 
-- **Clean architecture at scale** — splitting features into `data`/`domain`/`presentation` layers once the app outgrows a single `lib/` folder.
-- **Platform channels** — calling native Android and iOS code when no plugin exists.
-- **Isolates and `compute`** — real parallelism for heavy work, following on from Module 1's event loop.
-- **Accessibility and internationalisation** — `Semantics`, `flutter_localizations` and ARB files.
-- **CI/CD and release automation** — fastlane, Codemagic, or GitHub Actions wired to the flavors from this module.
+Good next steps:
+
+- **Build something small end to end.** One screen that fetches, stores and displays data will teach you more than any further reading.
+- **Read a production open-source Flutter app** to see how these pieces fit together at scale.
+- **Add what this course did not cover:** internationalisation with `intl`, accessibility with `Semantics`, and adaptive layouts for tablets, desktop and web.
+
+Go back to Module 1 whenever a Dart detail feels shaky. Most Flutter problems turn out to be Dart problems wearing a widget costume.
