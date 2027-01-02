@@ -44,6 +44,13 @@ export default function Home() {
       color: 'var(--python-color)',
       icon: '🐍',
       slug: 'python'
+    },
+    {
+      title: 'Node.js',
+      description: 'Build fast, scalable backend APIs, microservices, and real-time systems with Node.js.',
+      color: 'var(--nodejs-color)',
+      icon: '🟢',
+      slug: 'nodejs'
     }
   ];
 
@@ -89,6 +96,30 @@ export default function Home() {
       color: 'var(--python-color)',
       icon: '💬',
       slug: 'python-interview'
+    },
+    {
+      title: 'Node.js Interview Qs',
+      description: 'Master Event Loop, Express, databases, security, and scaling for backend interviews.',
+      color: 'var(--nodejs-color)',
+      icon: '💬',
+      slug: 'nodejs-interview'
+    }
+  ];
+
+  const articles = [
+    {
+      title: 'OOPs in Java',
+      description: 'Master Classes, Objects, Encapsulation, Inheritance, Polymorphism, and Abstraction in Java.',
+      color: 'var(--articles-color)',
+      icon: '📝',
+      href: '/tutorials/articles/01-oops-in-java'
+    },
+    {
+      title: 'All Articles',
+      description: 'Browse all deep-dive engineering articles, architecture guides, and core concepts.',
+      color: 'var(--articles-color)',
+      icon: '📚',
+      href: '/tutorials/articles'
     }
   ];
 
@@ -144,6 +175,26 @@ export default function Home() {
             </div>
             <h2 className={styles.cardTitle}>{topic.title}</h2>
             <p className={styles.cardDesc}>{topic.description}</p>
+          </Link>
+        ))}
+      </section>
+
+      <div className="container" style={{ marginTop: '2rem' }}>
+        <h2 id="articles" style={{ fontSize: '2rem', textAlign: 'center', marginBottom: '-2rem' }}>Articles</h2>
+      </div>
+      <section className={styles.grid}>
+        {articles.map((article) => (
+          <Link 
+            key={article.href}
+            href={article.href}
+            className={`glass-panel ${styles.card}`}
+            style={{ '--card-color': article.color } as React.CSSProperties}
+          >
+            <div className={styles.cardIcon} style={{ color: article.color }}>
+              {article.icon}
+            </div>
+            <h2 className={styles.cardTitle}>{article.title}</h2>
+            <p className={styles.cardDesc}>{article.description}</p>
           </Link>
         ))}
       </section>

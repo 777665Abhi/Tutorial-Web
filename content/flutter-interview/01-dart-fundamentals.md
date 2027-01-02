@@ -4,7 +4,7 @@ description: "Master Dart basics, null safety, async/await, and OOP concepts."
 ---
 
 ## 1. What is Dart?
-Dart is an object-oriented, strongly typed programming language developed by Google. It is the language used by the Flutter framework to build multi-platform applications.
+Dart is an object-oriented, strongly typed programming language created by Google. It is the language behind Flutter for building mobile, web, and desktop apps from one codebase.
 
 ```dart
 void main() {
@@ -12,76 +12,73 @@ void main() {
 }
 ```
 
-**Why Flutter chose Dart** is the real question here, and it comes down to one unusual property: **Dart compiles both JIT and AOT**.
+**Why Flutter uses Dart:**
+Dart can compile in **two ways**:
 
-- **JIT (Just-In-Time)** during development, which is what makes **hot reload** possible — you change a line, and the running app updates in under a second while keeping its state.
-- **AOT (Ahead-Of-Time)** for release, compiling straight to native ARM/x64 machine code. No interpreter, no bridge, no JavaScript — which is why Flutter can hold 60/120 fps.
+- **JIT (Just-In-Time)** in debug mode: Runs code fast during development and enables **hot reload** (see code changes in under a second without losing app state).
+- **AOT (Ahead-Of-Time)** in release mode: Compiles directly to native ARM/x64 machine code. There is no bridge or interpreter, so apps run smoothly at 60/120 fps.
 
-Most languages give you one or the other. Having both means Flutter gets a fast development loop *and* native release performance, rather than trading one for the other.
+**Other key features for UI apps:**
 
-**The other properties that matter for UI work:**
+- **Single-threaded with an event loop:** No shared-memory threads, so there are no locks or race conditions on UI state. Heavy work runs in **isolates** (see Question 19).
+- **Sound null safety:** Catches null errors at compile time and helps the compiler optimize code.
+- **Fast garbage collection:** Built to create and clean up many short-lived objects quickly, which matches how Flutter rebuilds widgets.
+- **Familiar syntax:** Looks like Java, Kotlin, Swift, JavaScript, and C#, making it easy to learn.
 
-- **Single-threaded with an event loop** — no shared-memory concurrency, so no locks, no race conditions on UI state. Parallelism comes from **isolates** (question 19), which don't share memory.
-- **Sound null safety** — nullability is checked at compile time and the compiler can rely on it for optimisation (question 2).
-- **Fast allocation and generational GC** — tuned for the "allocate many short-lived objects" pattern, which is exactly what rebuilding a widget tree does.
-- **Familiar syntax** — C-family, so Java, Kotlin, Swift, JavaScript and C# developers are productive quickly.
-
-**Beyond Flutter**, Dart compiles to JavaScript for the web, runs on servers, and produces standalone native executables for CLI tools. In practice, though, the overwhelming majority of Dart code written today is Flutter code.
+**Beyond Flutter:** Dart can also compile to JavaScript for the web, run on servers, and build CLI tools.
 
 ## 2. What is Sound Null Safety in Dart?
-Introduced in Dart 2.12, sound null safety ensures that variables cannot contain `null` unless you explicitly declare them as nullable using a `?`. This prevents null reference exceptions at runtime.
+Sound null safety (introduced in Dart 2.12) means variables **cannot be `null`** unless you explicitly allow it with `?`. This prevents null crashes at runtime.
 
 ```dart
 String name = "Alice";
-// name = null; // Compilation error
+// name = null; // Compile error
 
 String? nullableName = null; // Allowed
 ```
 
-**The word "sound" is doing real work.** It means the guarantee is *complete*: if the type system says a variable is non-nullable, it genuinely cannot be null at runtime — there's no escape hatch that quietly breaks the promise. Compare TypeScript's `strictNullChecks`, which is unsound because `any` and unchecked casts can smuggle nulls past the checker.
+**Why "sound" matters:**
+- If Dart says a variable is non-nullable, it is **guaranteed** to never be `null` at runtime.
+- Because the compiler knows a value cannot be `null`, it skips extra null checks. This makes Dart apps **faster**, not just safer.
 
-**Soundness buys a performance win too**, which is the less obvious benefit: because the compiler *knows* a value can't be null, it removes null checks from the generated code entirely. Null safety made Dart faster, not just safer.
-
-**Flow analysis means you rarely need explicit casts.** The compiler tracks what it has learned:
+**Type promotion (flow analysis):**
+Dart tracks null checks and automatically promotes a nullable variable to non-nullable:
 
 ```dart
 void greet(String? name) {
   if (name == null) return;
-  print(name.toUpperCase());   // promoted to String — no ! needed
+  print(name.toUpperCase()); // Promoted to String (no ! needed)
 }
 ```
 
-**The operators you'll use constantly:**
+**Common null-aware operators:**
 
 ```dart
 String? name;
 
-name?.length;        // null-aware access — null if name is null
-name ?? 'Guest';     // null-coalescing — fallback value
-name ??= 'Guest';    // assign only if currently null
-name!.length;        // null assertion — THROWS if null
+name?.length;      // Returns null if name is null
+name ?? 'Guest';   // Uses 'Guest' if name is null
+name ??= 'Guest';  // Assigns 'Guest' only if name is null
+name!.length;      // Forces non-null (throws error if null)
 ```
 
-**`!` is the one to be careful with.** It tells the compiler "trust me," and if you're wrong you get the exact runtime crash null safety exists to prevent. Treat every `!` as a claim you must be able to justify; most can be replaced with `??`, an early return, or a local variable that promotes.
-
-**A gotcha worth knowing:** flow promotion doesn't work on class fields, because another thread — or a getter — could theoretically change them between the check and the use:
+- **Avoid `!` when possible:** Using `!` tells the compiler "trust me." If you are wrong, the app crashes. Prefer `??`, an early `return`, or a local variable.
+- **Class fields don't promote:** Flow promotion does not work on class fields because a getter or subclass could change them. Copy the field to a local variable first:
 
 ```dart
 class Foo {
   String? name;
   void show() {
-    if (name != null) print(name.length);   // ERROR — field isn't promoted
+    // if (name != null) print(name.length); // Error: field not promoted
     final n = name;
-    if (n != null) print(n.length);         // works — local IS promoted
+    if (n != null) print(n.length);         // Works: local variable is promoted
   }
 }
 ```
 
-Copying to a local is the standard idiom.
-
 ## 3. What is the difference between `final` and `const`?
-- `final`: A variable whose value can only be set once. It is initialized at runtime.
-- `const`: A variable whose value is an absolute compile-time constant.
+- **`final`:** Can be set only once, and its value is decided at **runtime**.
+- **`const`:** A **compile-time** constant whose value is known before the app runs.
 
 ```dart
 final timeNow = DateTime.now(); // Works (runtime)
@@ -89,59 +86,49 @@ final timeNow = DateTime.now(); // Works (runtime)
 const pi = 3.14159;
 ```
 
-**The distinction is *when* the value is determined**, and the consequence is deeper than it first appears.
+**Key differences:**
 
-**`const` is deeply immutable and canonicalised.** Two identical `const` values are literally the same object in memory:
+- **Memory sharing (canonicalization):** Two identical `const` values point to the exact same object in memory. Two identical `final` values create separate objects.
 
 ```dart
 const a = [1, 2, 3];
 const b = [1, 2, 3];
-print(identical(a, b));   // true — canonicalised to one instance
+print(identical(a, b)); // true (same object)
 
 final c = [1, 2, 3];
 final d = [1, 2, 3];
-print(identical(c, d));   // false — two separate lists
+print(identical(c, d)); // false (different objects)
 ```
 
-**`final` only means the *reference* can't be reassigned** — the object itself can still mutate:
+- **Mutability:** With `final`, you cannot reassign the variable, but you can still change the contents of a mutable object (like a `List`). With `const`, the object and its contents are completely unchangeable.
 
 ```dart
 final list = [1, 2];
-list.add(3);          // fine — the list is mutable
-// list = [4];        // error — can't reassign the reference
+list.add(3);         // Works
+// list = [4];       // Error: cannot reassign
 
 const constList = [1, 2];
-// constList.add(3);  // runtime error — deeply immutable
+// constList.add(3); // Runtime error: unmodifiable
 ```
 
-**Why this matters enormously in Flutter: `const` widgets are not rebuilt.** When Flutter diffs the widget tree, a `const` widget is the identical object as last frame, so the framework skips it entirely:
-
-```dart
-// Rebuilt on every parent rebuild
-Padding(padding: EdgeInsets.all(8), child: Text('Hello'))
-
-// Created once, reused forever — skipped during rebuild
-const Padding(padding: EdgeInsets.all(8), child: Text('Hello'))
-```
-
-This is the single cheapest performance optimisation in Flutter, which is why the `prefer_const_constructors` lint exists and why you should enable it.
-
-**`const` constructors** let your own widgets participate:
+**Why `const` is huge in Flutter:**
+- Flutter **skips rebuilding `const` widgets** because they are the exact same object across frames.
+- Make your own widgets `const` by marking all fields `final` and adding a `const` constructor:
 
 ```dart
 class MyBadge extends StatelessWidget {
-  const MyBadge({super.key, required this.label});   // const constructor
+  const MyBadge({super.key, required this.label});
   final String label;
-  ...
+
+  @override
+  Widget build(BuildContext context) => Text(label);
 }
 ```
 
-All fields must be `final` for a constructor to be `const`.
-
-**The rule of thumb:** use `const` wherever the analyser allows it, `final` everywhere else, and `var` only when you genuinely reassign.
+**Rule of thumb:** Use `const` whenever possible, `final` by default, and `var` only when the value will be reassigned.
 
 ## 4. What is the `late` keyword?
-It tells the compiler that a non-nullable variable will be initialized later, but definitely before it is used. If you use it before initialization, a runtime error is thrown.
+`late` tells Dart that a non-nullable variable will be initialized **later**, before it is first read. If you read it before setting it, Dart throws a `LateInitializationError` at runtime.
 
 ```dart
 late String name;
@@ -150,11 +137,9 @@ void initialize() {
 }
 ```
 
-**It's a deliberate trade: you move a compile-time guarantee to a runtime one.** You're promising the compiler something it can't verify, and `LateInitializationError` is what you get when the promise is broken.
+**When to use `late`:**
 
-**The three legitimate uses:**
-
-**1. Fields initialised in `initState`**, the most common case in Flutter. The value needs `context` or widget properties, which don't exist at construction time:
+1. **In Flutter `initState()`:** When a field depends on `widget` or `context`, which are not ready when the class is created.
 
 ```dart
 class _MyState extends State<MyWidget> {
@@ -168,31 +153,28 @@ class _MyState extends State<MyWidget> {
 }
 ```
 
-The alternative — making it `AnimationController?` — forces a `!` or a null check at every single use site, which is worse.
-
-**2. Lazy initialisation.** `late` with an initialiser doesn't run it until first read:
+2. **Lazy initialization:** If `late` has an initializer, it only runs the first time the variable is read.
 
 ```dart
-late final expensive = _computeExpensiveThing();   // runs on first access only
+late final expensive = _computeExpensiveThing(); // Runs only when accessed
 ```
 
-This is genuinely useful for costly values that may never be needed.
+3. **Circular references:** When two objects need references to each other.
 
-**3. Circular references** between two objects that must know about each other.
+**`late final`:** Allows you to assign the variable **once** at a later time, and never change it again.
 
-**`late final` is the combination worth knowing**: assignable exactly once, at any point, and the compiler enforces the single assignment. It gives you immutability without requiring the value at construction.
-
-**Where it goes wrong:** using `late` to dodge a nullability problem you haven't thought through. If a value genuinely may not exist, it should be nullable — `late` converts a handled case into a crash.
+**When NOT to use `late`:**
+Do not use `late` just to avoid `?` when a value might actually be missing (like data from an API). If it can be missing, make it nullable (`User?`) and handle the `null` case safely.
 
 ```dart
-late User user;   // if the fetch fails, every read throws
-User? user;       // honest: the UI must handle "not loaded yet"
+late User user; // Crashes if read before fetch finishes
+User? user;     // Safe: UI can show a loading state
 ```
-
-A `LateInitializationError` in production almost always means `late` was used where `?` was correct. In Flutter specifically, watch for `late` fields read during the first `build()` before `initState` has set them — a common source of this error.
 
 ## 5. How does `async` and `await` work in Dart?
-They allow you to write asynchronous code that looks synchronous. An `async` function returns a `Future`. `await` pauses the execution of the function until the `Future` completes.
+`async` and `await` let you write asynchronous code that reads like normal synchronous code.
+- An `async` function returns a `Future`.
+- `await` **suspends** the function until the `Future` finishes, without blocking the main thread.
 
 ```dart
 Future<String> fetchUser() async {
@@ -201,37 +183,28 @@ Future<String> fetchUser() async {
 }
 ```
 
-**"Pauses" means *suspends*, not *blocks*.** The thread isn't stopped — Dart is single-threaded, so blocking it would freeze the entire UI. Instead, `await` registers a continuation and returns control to the **event loop**, which runs other work (animations, gestures, other futures) until the result arrives.
+**How the event loop works:**
+Dart is single-threaded and runs two queues:
+1. **Microtask queue:** Runs completed `Future` callbacks. Drained **completely** before moving on.
+2. **Event queue:** Runs I/O, timers, gestures, and UI events one at a time.
 
-**The event loop is the key mental model**, and it explains most async behaviour:
+If a microtask keeps adding more microtasks, it can starve the event queue and freeze the UI.
 
-```
-┌──────────────┐
-│  Microtasks  │  ← scheduled by completed Futures; drained COMPLETELY first
-└──────┬───────┘
-       ↓ (only when empty)
-┌──────────────┐
-│    Events    │  ← I/O, timers, gestures; ONE per turn
-└──────────────┘
-```
+**Best practices:**
 
-Microtasks always win. A microtask that schedules another microtask can **starve the event queue entirely**, freezing the UI — a real way to hang a Flutter app.
-
-**Three practical rules:**
-
-**1. `await` runs calls sequentially.** For independent work, that's wasted time:
+- **Run independent tasks in parallel:** Sequential `await` calls wait one after another. Use `Future.wait` to run them together.
 
 ```dart
-// 3 seconds — each waits for the previous
-final user = await fetchUser();     // 1s
-final posts = await fetchPosts();   // 1s
-final ads = await fetchAds();       // 1s
+// Slow (3 seconds total)
+final user = await fetchUser();
+final posts = await fetchPosts();
+final ads = await fetchAds();
 
-// 1 second — all three run concurrently
+// Fast (1 second total)
 final results = await Future.wait([fetchUser(), fetchPosts(), fetchAds()]);
 ```
 
-**2. `try/catch` works normally**, which is the main readability win over `.then()` chains:
+- **Use `try/catch` for errors:**
 
 ```dart
 try {
@@ -243,20 +216,18 @@ try {
 }
 ```
 
-**3. Don't forget the `await`.** An un-awaited `Future` runs, but errors become unhandled and you can't know when it finished. The `unawaited_futures` lint catches this; use `unawaited(f)` when the fire-and-forget is intentional.
-
-**The Flutter-specific trap: `async` does not move work off the main thread.** A heavy synchronous computation inside an `async` function still blocks the UI, because there's only one thread. For CPU work, use `compute()` or an isolate (question 19). `await` helps with *waiting*, not with *computing*.
-
-**And always guard `context` after an await** — the widget may have been disposed:
+- **Don't forget `await`:** Un-awaited futures can cause silent or unhandled errors.
+- **`async` does NOT create a new thread:** Heavy CPU loops inside an `async` function still freeze the UI. Use `compute()` or an `Isolate` for heavy math or parsing.
+- **Check `mounted` after `await` in Flutter:** The widget might be disposed while waiting.
 
 ```dart
 await fetchData();
-if (!mounted) return;        // essential
+if (!mounted) return;
 Navigator.pop(context);
 ```
 
 ## 6. What is a `Future`?
-A `Future` represents a potential value (or error) that will be available at some time in the future. It is the Dart equivalent of a Promise in JavaScript.
+A `Future` represents a single value (or error) that will arrive later. It is like a `Promise` in JavaScript.
 
 ```dart
 Future<int> calculate() {
@@ -264,248 +235,202 @@ Future<int> calculate() {
 }
 ```
 
-**A `Future` has exactly three states:** *uncompleted*, *completed with a value*, or *completed with an error*. It completes **once** and never changes afterwards — which is the fundamental difference from a `Stream` (question 7).
+**States of a `Future`:**
+1. **Uncompleted** (still running)
+2. **Completed with a value**
+3. **Completed with an error**
 
-**Creating them:**
+A `Future` completes **only once**. (If you need multiple values over time, use a `Stream`.)
 
-```dart
-Future.value(42);                                   // already complete
-Future.error(Exception('boom'));                    // already failed
-Future.delayed(Duration(seconds: 1), () => 42);     // completes later
-Future(() => expensiveSync());                      // runs in the event queue
-Future.microtask(() => 42);                         // runs in the microtask queue
-```
-
-**Consuming them** — `async`/`await` is preferred, but the callback API still appears in older code and in places where you can't `await`:
+**Ways to create a `Future`:**
 
 ```dart
-fetchUser()
-  .then((user) => print(user))
-  .catchError((e) => print('failed: $e'))
-  .whenComplete(() => print('done'));   // runs either way — like finally
+Future.value(42);                               // Already completed
+Future.error(Exception('boom'));                // Already failed
+Future.delayed(Duration(seconds: 1), () => 42); // Completes after delay
+Future(() => expensiveSync());                  // Runs in event queue
+Future.microtask(() => 42);                   // Runs in microtask queue
 ```
 
-**The combinators are what you should reach for with multiple futures:**
+**Useful `Future` methods:**
 
-```dart
-// All of them, concurrently — fails fast if ANY fails
-final results = await Future.wait([f1, f2, f3]);
-
-// Keep going even if one fails
-await Future.wait([f1, f2], eagerError: false);
-
-// First to complete wins
-final fastest = await Future.any([primary, fallback]);
-```
-
-`Future.wait` returning a `List` in the **same order** as the input is the property that makes it useful — you can destructure the results positionally.
-
-**Timeouts** are easy to forget and important for network work:
+- **`.then()` / `.catchError()` / `.whenComplete()`:** Callback style (though `async`/`await` is usually cleaner).
+- **`Future.wait([...])`:** Waits for all futures in parallel and returns their results in the same order. Fails fast if any fails (unless `eagerError: false`).
+- **`Future.any([...])`:** Returns the first future to complete.
+- **`.timeout(...)`:** Throws a `TimeoutException` if it takes too long.
 
 ```dart
 final data = await fetchData().timeout(
   const Duration(seconds: 10),
-  onTimeout: () => throw TimeoutException('too slow'),
+  onTimeout: () => throw TimeoutException('Too slow'),
 );
 ```
 
-**`Completer` is the bridge** from callback-based APIs into futures — the standard way to wrap a platform SDK that uses listeners:
+**`Completer`:** Converts callback-based APIs into a `Future`.
 
 ```dart
 Future<Location> getLocation() {
   final completer = Completer<Location>();
-  locationApi.onResult = (loc) => completer.complete(loc);
-  locationApi.onError = (e) => completer.completeError(e);
+  locationApi.onResult = (loc) {
+    if (!completer.isCompleted) completer.complete(loc);
+  };
+  locationApi.onError = (e) {
+    if (!completer.isCompleted) completer.completeError(e);
+  };
   return completer.future;
 }
 ```
 
-Complete a `Completer` twice and it throws, so guard with `if (!completer.isCompleted)`.
-
-**A `Future` cannot be cancelled** — this is a genuine limitation and a frequent interview follow-up. You can ignore the result, but the work continues. If you need cancellation, use a `StreamSubscription` (which can be cancelled) or a package like `cancellation_token`.
+**Important limitation:** A `Future` **cannot be cancelled**. You can ignore its result, but the work still finishes.
 
 ## 7. What is a `Stream`?
-A `Stream` is an asynchronous sequence of events. While a `Future` returns exactly one value, a `Stream` can yield zero or more values over time (e.g., listening to user clicks or WebSocket data).
+A `Stream` is a sequence of asynchronous events over time (such as button clicks, WebSocket messages, or file chunks). While a `Future` gives one value, a `Stream` can emit zero, one, or many values.
 
 ```dart
 Stream<int> countStream(int to) async* {
   for (int i = 1; i <= to; i++) {
-    yield i; // Emits value to the stream
+    yield i;
   }
 }
 ```
 
-**A stream emits three kinds of event:** data, error, and done. Importantly, **an error doesn't necessarily end the stream** — unlike a `Future`, which is finished either way.
+A stream can emit **data**, **errors**, and a **done** event. Unlike a `Future`, an error does not automatically close a stream.
 
-**The single/broadcast distinction is the thing most people get wrong:**
+**Two types of Streams:**
 
-- **Single-subscription** (the default) — exactly **one** listener, ever. Listening twice throws `Bad state: Stream has already been listened to`. Events are buffered until someone listens. Correct for a sequence that belongs to one consumer: reading a file, an HTTP response body.
-- **Broadcast** — many listeners, but events are **not buffered**; a listener that joins late misses everything before it. Correct for ongoing events: button taps, websocket messages, a BLoC's state.
+1. **Single-subscription (default):**
+   - Allows only **one** listener. Listening a second time throws an error.
+   - Buffers events until a listener attaches.
+   - Good for file reads or HTTP responses.
+
+2. **Broadcast:**
+   - Allows **many** listeners at the same time.
+   - Does **not** buffer old events; late listeners only get new events.
+   - Good for UI events, WebSockets, or BLoC states.
 
 ```dart
-final controller = StreamController<int>();            // single-subscription
-final broadcast = StreamController<int>.broadcast();   // multiple listeners
-final asBroadcast = someStream.asBroadcastStream();    // convert
+final single = StreamController<int>();
+final broadcast = StreamController<int>.broadcast();
+final asBroadcast = someStream.asBroadcastStream();
 ```
 
-**Listening and controlling:**
+**Listening and cancelling:**
+Always cancel stream subscriptions in `dispose()` to avoid memory leaks.
 
 ```dart
-final sub = stream.listen(
-  (data) => print(data),
-  onError: (e) => print('error: $e'),
-  onDone: () => print('closed'),
-  cancelOnError: false,
-);
+late final StreamSubscription _sub;
 
-sub.pause();
-sub.resume();
-await sub.cancel();    // ALWAYS cancel in dispose()
-```
+@override
+void initState() {
+  super.initState();
+  _sub = stream.listen(
+    (data) => print(data),
+    onError: (e) => print('Error: $e'),
+    onDone: () => print('Closed'),
+  );
+}
 
-**Forgetting to cancel is the number-one Flutter memory leak.** A live subscription keeps the closure — and therefore your `State` object and its context — alive after the widget is gone:
-
-```dart
 @override
 void dispose() {
-  _subscription.cancel();
-  _controller.close();
+  _sub.cancel();
   super.dispose();
 }
 ```
 
-**Transformers compose naturally**, and this is where streams beat manual callbacks:
+**Stream operators:** You can chain methods like `.where()`, `.map()`, `.distinct()`, and `.asyncMap()` (or `debounce` from `rxdart`) to filter and transform events cleanly.
 
-```dart
-searchInput.stream
-  .debounce(const Duration(milliseconds: 300))
-  .where((q) => q.length > 2)
-  .distinct()
-  .asyncMap((q) => api.search(q))
-  .listen(showResults);
-```
-
-(`debounce` comes from `rxdart` or `stream_transform`; the rest are built in.)
-
-**In Flutter**, `StreamBuilder` consumes a stream directly in the widget tree, and streams underpin BLoC, `Firestore.snapshots()`, and most reactive packages. Prefer `await for` over `listen` inside an `async` function, since it respects back-pressure automatically.
+In Flutter, `StreamBuilder` listens to a stream and rebuilds the UI automatically whenever new data arrives.
 
 ## 8. What is the difference between `async*` and `sync*`?
-- `async*`: Returns a `Stream` (asynchronous sequence of values). Uses `yield`.
-- `sync*`: Returns an `Iterable` (synchronous sequence of values). Uses `yield`.
+Both create **generators**—functions that produce values lazily (one by one, only when asked) using `yield`.
 
-```dart
-Iterable<int> getNumbers() sync* {
-  yield 1;
-  yield 2;
-}
-```
-
-**Both are *generators* — they produce values lazily, on demand**, rather than building the whole collection up front. The difference is synchronous versus asynchronous.
-
-**`sync*` returns a lazy `Iterable`.** Nothing runs until you iterate, and it computes one value per step:
+- **`sync*`:** Returns a synchronous `Iterable`.
+- **`async*`:** Returns an asynchronous `Stream` (and can use `await`).
 
 ```dart
 Iterable<int> naturals() sync* {
   int i = 0;
-  while (true) yield i++;        // infinite — and that's fine
+  while (true) yield i++; // Safe: only computes what you take
 }
 
-print(naturals().take(5).toList());   // [0, 1, 2, 3, 4] — only 5 computed
+print(naturals().take(5).toList()); // [0, 1, 2, 3, 4]
 ```
-
-An infinite sequence is perfectly safe because laziness means you only pay for what you take. The function body pauses at each `yield` and resumes on the next `moveNext()`.
-
-**`async*` returns a `Stream`**, and can `await` between emissions:
 
 ```dart
 Stream<int> ticker() async* {
   int i = 0;
   while (true) {
-    await Future.delayed(const Duration(seconds: 1));   // can await
+    await Future.delayed(const Duration(seconds: 1));
     yield i++;
   }
 }
 ```
 
-**`yield*` delegates to another sequence**, which is how you compose generators — particularly useful for recursion:
+**Using `yield*`:**
+`yield*` forwards all items from another `Iterable` or `Stream`. It is great for recursive functions like walking a tree.
 
 ```dart
 Iterable<Node> walk(Node node) sync* {
   yield node;
   for (final child in node.children) {
-    yield* walk(child);         // flattens the whole subtree
+    yield* walk(child);
   }
 }
 ```
 
-**The four-way comparison**, which is the cleanest way to hold all of this:
+**Quick summary:**
+- Normal function (`sync`): 1 value, now
+- `async`: 1 value, later (`Future`)
+- `sync*`: Many values, now, lazily (`Iterable`)
+- `async*`: Many values, later (`Stream`)
 
-- **`sync`** (ordinary function) → one value, now.
-- **`async`** → one value, later (`Future`).
-- **`sync*`** → many values, now, lazily (`Iterable`).
-- **`async*`** → many values, later (`Stream`).
-
-**Where you'll use them in Flutter:** `async*` constantly, because **BLoC's `mapEventToState` was an `async*` function** — yielding each new state as it's computed. `sync*` is rarer in app code but excellent for tree traversal, pagination logic, and any lazily-generated sequence.
-
-**The gotcha:** a `sync*` function's body doesn't execute at all until iteration starts, so side effects or validation you put at the top don't run when you call it. If you need eager validation, split it into a normal function that validates and then returns the generator's result.
+**Gotcha:** A `sync*` function does not run any code inside its body until you actually start iterating over the returned `Iterable`.
 
 ## 9. How do you implement named parameters in functions?
-You wrap the parameters in curly braces `{}`. Named parameters are optional by default unless marked with the `required` keyword.
+Wrap named parameters in curly braces `{}`. By default, they are optional unless you mark them with `required`.
 
 ```dart
 void configure({required int width, int height = 100}) {
   print("W: $width, H: $height");
 }
+
 configure(width: 50); // height defaults to 100
 ```
 
-**Dart has three parameter kinds**, and knowing all three matters because Flutter uses named parameters everywhere:
+**Dart's three parameter styles:**
 
 ```dart
-void a(int x, String y);                    // positional, required
-void b(int x, [String? y, int z = 0]);      // positional, optional — square brackets
-void c({required int x, String y = 'hi'});  // named — curly braces
+void a(int x, String y);                   // Positional, required
+void b(int x, [String? y, int z = 0]);     // Positional, optional ([])
+void c({required int x, String y = 'hi'}); // Named ({})
 ```
 
-Positional-optional (`[]`) and named (`{}`) **cannot be mixed** in the same signature.
+*(You cannot mix `[]` and `{}` in the same function.)*
 
-**Why Flutter leans so heavily on named parameters:** widget constructors routinely take ten or more arguments, and positional ones would be unreadable and dangerously easy to transpose:
+**Why Flutter uses named parameters everywhere:**
+- Widgets take many arguments. Named parameters make code readable and order-independent.
+- Adding a new optional named parameter does not break existing code.
+
+**Null safety rules for named parameters:**
+A non-nullable named parameter must either have `required` or a compile-time constant default value:
 
 ```dart
-// Unreadable and error-prone
-Container(8.0, Colors.red, 100, 200, true);
-
-// Self-documenting, order-independent, safe to extend
-Container(
-  padding: const EdgeInsets.all(8),
-  color: Colors.red,
-  width: 100,
-  height: 200,
-);
+void f({required int a});      // Must be passed
+void f({int a = 0});           // Has default
+void f({int? a});              // Nullable, can be omitted
+// void f({int a});            // Error: non-nullable without default or required
 ```
 
-Named parameters are also **order-independent** and **additive**: adding a new optional named parameter never breaks existing callers, which is why Flutter's API can evolve without constant churn.
-
-**`required` replaced `@required`** — it's a real language keyword under null safety, enforced by the compiler rather than an analyser hint.
-
-**A non-nullable named parameter needs either `required` or a default:**
+If you need a runtime default (like `DateTime.now()`), make the parameter nullable and assign it inside the function:
 
 ```dart
-void f({required int a});        // caller must pass it
-void f({int a = 0});             // defaults
-void f({int? a});                // nullable — may be omitted
-// void f({int a});              // ERROR — could be null with no way to set it
+void f({DateTime? t}) {
+  t ??= DateTime.now();
+}
 ```
 
-**Defaults must be compile-time constants**, which is a common stumbling block:
-
-```dart
-void f({List<int> items = const []});                 // ok — const literal
-// void f({DateTime t = DateTime.now()});             // ERROR — runtime value
-void f({DateTime? t}) { t ??= DateTime.now(); }       // the workaround
-```
-
-**In widget constructors**, the modern idiom uses `super.key` and initialising formals to cut boilerplate:
+**Widget constructor shorthand:**
+Use `super.key` and `this.field` to keep constructors short:
 
 ```dart
 class Badge extends StatelessWidget {
@@ -515,10 +440,8 @@ class Badge extends StatelessWidget {
 }
 ```
 
-`this.label` as a parameter assigns the field directly — no constructor body needed.
-
 ## 10. What are Factory Constructors?
-A constructor defined using the `factory` keyword. Unlike standard constructors, it does not necessarily create a new instance of the class; it can return an existing instance from a cache or return an instance of a subtype.
+A `factory` constructor does not always create a new instance. Like a static method, it uses `return` and can return a cached object or a subclass.
 
 ```dart
 class Logger {
@@ -530,11 +453,9 @@ class Logger {
 }
 ```
 
-**The defining difference: a factory constructor has a `return` statement.** A generative constructor creates `this` implicitly and can't return anything; a factory is really a static method that happens to look like a constructor, which is what lets it decide *what* to return.
+**Three common uses for `factory`:**
 
-**The three things only a factory can do:**
-
-**1. Return a cached instance** — the singleton pattern shown above, or a per-key cache:
+1. **Singletons / Caching:** Return an existing instance instead of creating a new one.
 
 ```dart
 class Symbol {
@@ -546,7 +467,7 @@ class Symbol {
 }
 ```
 
-**2. Return a subtype**, which is the classic factory pattern:
+2. **Returning a subtype:** Decide which subclass to return based on input.
 
 ```dart
 abstract class Shape {
@@ -560,9 +481,7 @@ abstract class Shape {
 }
 ```
 
-Note an abstract class can have a factory constructor even though it can't be instantiated directly — a neat trick for hiding implementations behind an interface.
-
-**3. Run logic before deciding**, which is why **`fromJson` is almost always a factory**:
+3. **JSON parsing (`fromJson`):** Run logic, validation, or defaults before creating the object.
 
 ```dart
 class User {
@@ -579,101 +498,83 @@ class User {
 }
 ```
 
-A generative constructor's initialiser list can't contain statements, so any parsing, validation or defaulting pushes you to a factory.
-
-**Two restrictions to remember:** a factory **cannot access `this`** (there's no instance yet), and it **cannot be used as a `const` constructor** unless it returns an existing const value — which means a factory-constructed widget can't be `const`, costing you the const-widget optimisation.
-
-**The naming convention** uses named constructors (`User.fromJson`, `Shape.circle`), and the `_internal` private constructor is the standard way to keep direct construction out of callers' hands.
+**Two rules to remember:**
+- A `factory` constructor **cannot access `this`** because no instance exists yet.
+- A `factory` constructor **cannot be `const`** (unless it redirects to a `const` generative constructor).
 
 ## 11. Does Dart support Multiple Inheritance?
-No. A Dart class can only inherit (extend) from one single superclass.
+No. A Dart class can only `extends` **one** superclass.
 
-**The reason is the "diamond problem."** If `A` and `B` both define `greet()`, and `C` extends both, which implementation does `C.greet()` use? Languages that allow it need complex resolution rules (C++'s virtual inheritance, Python's MRO), and the complexity rarely pays for itself. Dart, like Java, Kotlin and C#, declines.
+**Why:** Multiple inheritance causes the **diamond problem**—if two parent classes define the same method, it is unclear which one the child should inherit.
 
-**But Dart gives you three ways to reuse code across hierarchies**, so the restriction costs much less than it sounds:
+**How Dart solves code reuse instead:**
+Dart gives you **mixins** (`with`) and **interfaces** (`implements`):
 
 ```dart
 class Duck extends Bird with Swimmer, Walker implements Trackable {
-  // extends: one superclass — inherits API AND implementation
-  // with:    many mixins   — inherits implementation, no hierarchy
-  // implements: many interfaces — inherits API only, you write the bodies
+  // extends:    1 parent class (API + implementation)
+  // with:       many mixins (reusable implementation)
+  // implements: many interfaces (API contract only)
 }
 ```
 
-**Mixins are the real answer to multiple inheritance** (question 12). They give you concrete, reusable implementation from several sources without the ambiguity, because Dart **linearises** them: with `with A, B`, later mixins override earlier ones in a defined order. The diamond is flattened into a chain, so there's never a question of which method wins.
+- **Mixins (`with`):** Let you share concrete code across classes. Conflicts are resolved cleanly because the **last mixin wins**.
+- **Implicit interfaces (`implements`):** Every class in Dart is also an interface. You can `implements` any class (even a concrete one) as long as you override all its members—which makes writing fake classes for tests very easy.
 
 ```dart
-mixin A { String greet() => 'A'; }
-mixin B { String greet() => 'B'; }
+class Logger {
+  void log(String m) => print(m);
+}
 
-class C with A, B {}
-print(C().greet());   // 'B' — the last mixin wins, deterministically
-```
-
-**Every class is implicitly an interface.** This is a distinctive Dart feature: you can `implements` any class, not just an `abstract class` or a declared interface — you simply take on the obligation to provide every member:
-
-```dart
-class Logger { void log(String m) => print(m); }
-
-class FakeLogger implements Logger {    // no 'interface' keyword needed
-  @override void log(String m) {}       // must rewrite every member
+class FakeLogger implements Logger {
+  @override
+  void log(String m) {} // Must implement all members
 }
 ```
 
-That makes testing easy — any class can be faked without the author designing for it.
-
-**The modern note:** Dart 3 added class modifiers (`interface`, `base`, `final`, `sealed`, `mixin`) that let library authors *restrict* these capabilities — `final class` prevents extension and implementation, `sealed class` enables exhaustive `switch`. So the defaults are permissive, but authors can now tighten them deliberately.
+**Dart 3 class modifiers:** Authors can now restrict inheritance using `final class`, `interface class`, `base class`, or `sealed class`.
 
 ## 12. What are Mixins?
-Mixins are a way of reusing a class's code in multiple class hierarchies without using inheritance. You use the `with` keyword to apply a mixin.
+Mixins let you reuse a class's methods and fields across multiple class hierarchies without using inheritance. You apply them with the `with` keyword.
 
 ```dart
 mixin Swimmer {
   void swim() => print("Swimming");
 }
-class Duck extends Bird with Swimmer { }
+
+class Duck extends Bird with Swimmer {}
 ```
 
-**They answer "is-a" versus "can-do."** Inheritance says a `Duck` *is a* `Bird`. A mixin says a `Duck` *can* swim — a capability shared across unrelated hierarchies. A `Fish` and a `Submarine` can also be `Swimmer`s without any of them being related.
+**Think of mixins as "can-do" abilities:**
+- Inheritance (`extends`) means **is-a** (a `Duck` *is a* `Bird`).
+- A mixin (`with`) means **can-do** (a `Duck` *can* swim; a `Fish` and `Submarine` can also swim).
 
-**Linearisation resolves conflicts deterministically.** Mixins are applied left to right, each stacking on the previous, so the **last one wins**:
+**Important mixin features:**
+
+- **Order matters:** If two mixins have the same method, the **last one listed wins**.
 
 ```dart
 mixin A { String who() => 'A'; }
 mixin B { String who() => 'B'; }
 
 class C with A, B {}
-print(C().who());   // 'B'
+print(C().who()); // 'B'
 ```
 
-`super` inside a mixin refers to the mixin applied *before* it, which lets mixins chain behaviour rather than just replace it.
-
-**`on` constrains where a mixin can be applied** — crucial for mixins that depend on the host's members:
+- **Restricting a mixin with `on`:** Limit which classes can use the mixin so it can safely call their properties.
 
 ```dart
-mixin Flyer on Bird {          // can only be mixed into Bird or its subclasses
-  void fly() => print('$name is flying');   // safe: Bird declares `name`
+mixin Flyer on Bird {
+  void fly() => print('$name is flying'); // Safe: Bird has 'name'
 }
 ```
 
-Without `on`, the mixin can't reference anything about its host.
+- **Mixins can hold state:** Unlike interfaces, mixins can have fields.
 
-**Mixins can have state**, which distinguishes them from plain interfaces:
-
-```dart
-mixin Counter {
-  int _count = 0;
-  void increment() => _count++;
-  int get count => _count;
-}
-```
-
-**Flutter uses them pervasively**, and recognising these is the practical payoff:
-
-- **`SingleTickerProviderStateMixin`** — supplies `vsync` for one `AnimationController`. (`TickerProviderStateMixin` for several.)
-- **`WidgetsBindingObserver`** — app lifecycle callbacks.
-- **`AutomaticKeepAliveClientMixin`** — keeps a list item alive when scrolled off screen.
-- **`RestorationMixin`** — state restoration.
+**Common mixins in Flutter:**
+- `SingleTickerProviderStateMixin` / `TickerProviderStateMixin` (for animations)
+- `WidgetsBindingObserver` (for app lifecycle events)
+- `AutomaticKeepAliveClientMixin` (keeps scrolled list items alive)
 
 ```dart
 class _MyState extends State<MyWidget> with SingleTickerProviderStateMixin {
@@ -682,20 +583,12 @@ class _MyState extends State<MyWidget> with SingleTickerProviderStateMixin {
 }
 ```
 
-`vsync: this` works precisely because the mixin made your `State` a `TickerProvider`.
-
-**Modern Dart distinguishes `mixin` from `mixin class`:** a declaration marked `mixin` can *only* be mixed in, not instantiated or extended. Use `mixin class` if it should work both ways. And since Dart 3, mixing in a plain `class` is no longer allowed — declare it as a `mixin`.
+*(In Dart 3, use `mixin` for mixins that cannot be instantiated, or `mixin class` if you want both.)*
 
 ## 13. What is the difference between `extends`, `implements`, and `with`?
-- `extends`: Classical inheritance (max 1 class). Inherits both API and implementation.
-- `implements`: Interface implementation (can be multiple). You must rewrite all method bodies.
-- `with`: Applies a Mixin. Brings in concrete implementations without inheritance hierarchies.
-
-**The clearest way to hold it: what do you inherit, and how many?**
-
-- **`extends`** — inherits the **API and the implementation**. Maximum **one**. You can call `super`.
-- **`implements`** — inherits **only the API (the contract)**. **Many** allowed. You must write every member yourself, and there is no `super`.
-- **`with`** — inherits the **implementation without the hierarchy**. **Many** allowed, resolved by linearisation.
+- **`extends`:** Inherits **API + implementation** from **1** parent class. You can call `super`.
+- **`implements`:** Inherits **only the API** (contract) from **1 or more** classes. You must rewrite every method and field, and there is no `super`.
+- **`with`:** Adds **implementation** from **1 or more** mixins without creating a parent-child hierarchy.
 
 ```dart
 class Animal {
@@ -704,44 +597,31 @@ class Animal {
 }
 
 class Dog extends Animal {
-  @override void speak() => print('Woof');   // can call super.speak()
+  @override
+  void speak() => print('Woof'); // Can call super.speak()
 }
 
 class Robot implements Animal {
-  @override String name = 'R2';              // MUST provide everything
-  @override void speak() => print('Beep');   // no super available
+  @override
+  String name = 'R2';             // Must reimplement fields too!
+  @override
+  void speak() => print('Beep');  // Cannot call super
 }
 ```
 
-**The thing that surprises people: `implements` requires you to reimplement *fields* too**, not just methods — because a field is really a getter/setter pair in the interface. `Robot` above must declare `name` even though `Animal` gave it a value.
+**When to use each:**
+- **`extends`:** True "is-a" relationship (`extends StatelessWidget`, `extends State<T>`).
+- **`implements`:** Enforcing a contract, implementing multiple interfaces, or creating fake objects for unit tests.
+- **`with`:** Sharing reusable behavior across unrelated classes.
 
-**Why `implements` is so useful in Dart:** every class is implicitly an interface, so you can `implements` a concrete third-party class to create a test double without the author designing for it:
-
-```dart
-class FakeApiClient implements ApiClient {
-  @override Future<User> getUser(String id) async => User.mock();
-}
-```
-
-That's the basis of most hand-written fakes in Dart testing.
-
-**Choosing between them:**
-
-- **`extends`** when there's a genuine "is-a" relationship and you want the parent's behaviour. In Flutter, this is `extends StatelessWidget` / `extends State<T>`.
-- **`implements`** when you need a contract, multiple "interfaces," or a test double.
-- **`with`** when you want to share concrete behaviour across unrelated classes — a capability, not an identity.
-
-**They combine, in a fixed order:**
+**Combining all three (order is fixed):**
 
 ```dart
 class Duck extends Bird with Swimmer, Walker implements Trackable {}
-//          ^extends     ^with                 ^implements
 ```
 
-**The Dart 3 addition** worth mentioning: class modifiers let authors control which of these are permitted — `final class` forbids both extending and implementing, `interface class` allows only `implements`, `base class` allows only `extends`. The defaults remain permissive.
-
 ## 14. What is the cascade notation `..` ?
-It allows you to perform a sequence of operations on the same object without repeatedly typing the object's name.
+Cascade notation (`..`) lets you call multiple methods or set multiple properties on the **same object** in one chain, without repeating the object's name.
 
 ```dart
 var paint = Paint()
@@ -750,164 +630,94 @@ var paint = Paint()
   ..strokeWidth = 5.0;
 ```
 
-**The mechanism: a cascade discards the expression's result and returns the original object instead.** So `..color = Colors.black` evaluates the assignment but hands back the `Paint`, letting you chain another operation onto the same object.
-
-Compare the alternatives:
-
-```dart
-// Without cascades — repetitive, and needs a variable
-final paint = Paint();
-paint.color = Colors.black;
-paint.strokeCap = StrokeCap.round;
-
-// With cascades — a single expression, so it can be passed inline or made final
-final paint = Paint()
-  ..color = Colors.black
-  ..strokeCap = StrokeCap.round;
-```
-
-The real benefit is that it's **one expression**, so you can use it where a statement wouldn't fit — as an argument, in a `const` list, or as a `final` initialiser.
-
-**It works with method calls too**, not just assignments:
+**How it works:**
+Each `..` operation ignores the return value of the property or method (even `void`) and returns the **original object** instead.
 
 ```dart
 final list = <int>[]
   ..add(1)
   ..add(2)
-  ..addAll([3, 4])
-  ..sort();
+  ..sort(); // add() returns void, but .. keeps returning list
 ```
 
-This matters because `add()` returns `void` — normal chaining would be impossible.
+**Benefits:**
+- Less typing and cleaner code.
+- The whole chain is a single expression, so you can pass it directly as an argument or assign it to a `final` variable.
 
-**`?..` is the null-aware cascade**, which short-circuits the entire chain if the target is null:
+**Null-aware cascade (`?..`):**
+If the object is `null`, the entire cascade chain is safely skipped:
 
 ```dart
-controller?..forward()..repeat();   // does nothing at all if controller is null
+controller?..forward()..repeat(); // Does nothing if controller is null
 ```
 
-**Nested cascades** are possible but rarely readable:
-
-```dart
-final chart = Chart()
-  ..title = 'Sales'
-  ..axis = (Axis()..label = 'Q1'..max = 100);
-```
-
-**The classic mistake** is adding a semicolon mid-chain, which silently breaks it into separate statements and usually produces a confusing type error. The chain ends with exactly one semicolon.
-
-**Where you'll meet it in Flutter:** `Paint` configuration in `CustomPainter`, building `TextSpan` trees, configuring `AnimationController`s, and — very commonly — in `copyWith`-free mutation of builders. It's also idiomatic in `flutter_bloc` and similar packages for configuring objects fluently.
+**Watch out:** Only put one semicolon at the very end of the chain. Putting a semicolon in the middle breaks the cascade.
 
 ## 15. What is the null-aware spread operator `...?` ?
-The spread operator `...` inserts multiple values into a collection. `...?` does the same but only if the collection being spread is not null.
+The spread operator (`...`) inserts all items from one collection into another. The null-aware spread (`...?`) does the same, **only if the collection is not `null`**.
 
 ```dart
 List<int>? extras = null;
 var list = [1, 2, ...?extras]; // Safely evaluates to [1, 2]
 ```
 
-**Without `...?` this would throw**, because `...` can't iterate null. The `?` makes the whole spread a no-op when the collection is null — far cleaner than a conditional:
+Without `?`, spreading a `null` list would throw a runtime error.
 
-```dart
-// Before
-final items = [1, 2];
-if (extras != null) items.addAll(extras);
-
-// After
-final items = [1, 2, ...?extras];
-```
-
-**Spreads belong to a family of collection features** that together make Flutter widget lists remarkably clean. All three — spread, `if`, and `for` — work inside list, set, and map literals:
+**Collection `if`, `for`, and `...` in Flutter:**
+Dart lets you use `if`, `for`, and `...` directly inside lists, sets, and maps. This keeps Flutter `build()` methods clean:
 
 ```dart
 Column(
   children: [
     const Header(),
 
-    if (isLoggedIn) const ProfileTile(),              // collection-if
+    if (isLoggedIn) const ProfileTile(),
 
-    if (isAdmin) ...[                                 // if + spread for a group
+    if (isAdmin) ...[
       const Divider(),
       const AdminPanel(),
     ],
 
-    for (final item in items) ItemTile(item),         // collection-for
+    for (final item in items) ItemTile(item),
 
-    ...?optionalWidgets,                              // null-aware spread
+    ...?optionalWidgets,
 
     const Footer(),
   ],
 )
 ```
 
-**This is genuinely important in Flutter**, because the alternative is building a list imperatively before the `build` returns, or littering the tree with `Visibility` widgets and `SizedBox.shrink()` placeholders. Collection-if produces a list that simply *doesn't contain* the widget, rather than containing a hidden one — which is both cleaner and cheaper.
-
-**`if/else` works too:**
-
-```dart
-children: [
-  if (isLoading) const CircularProgressIndicator()
-  else if (hasError) const ErrorView()
-  else const ContentView(),
-]
-```
-
-**Spreads also flatten nested structures** and work for combining collections of any type:
-
-```dart
-final merged = {...defaults, ...overrides};   // map merge — later keys win
-final all = {...setA, ...setB};               // set union
-```
-
-The map case is particularly handy for merging configuration or building `copyWith`-style updates.
+- **Merging maps and sets:** Spreads also work on maps (`{...defaults, ...overrides}` where later keys win) and sets (`{...setA, ...setB}`).
 
 ## 16. What is the null-coalescing operator `??` ?
-It returns the expression on its left if it is not null; otherwise, it returns the expression on its right.
+`??` returns the left value if it is **not `null`**; otherwise, it evaluates and returns the right value.
 
 ```dart
 String? name;
-String displayName = name ?? "Guest";
+String displayName = name ?? "Guest"; // "Guest"
 ```
 
-**It short-circuits** — the right side is only evaluated if the left is null, which matters when the fallback is expensive:
-
-```dart
-final config = cachedConfig ?? loadConfigFromDisk();   // disk read only if needed
-```
-
-**`??=` assigns only if currently null**, which is the compact lazy-initialisation idiom:
+**Key points:**
+- **Short-circuiting:** The right side only runs if the left side is `null`.
+- **`??=` (null-aware assignment):** Assigns a value only if the variable is currently `null`.
 
 ```dart
 String? cache;
-String get value => cache ??= computeExpensive();   // computed once
+String get value => cache ??= computeExpensive(); // Computed once
 ```
 
-**The full null-aware family**, since these are usually asked together:
+- **Only checks for `null`:** Unlike JavaScript's `||`, `??` does not treat `0`, `false`, or `""` as empty/missing.
 
 ```dart
-user?.name              // null-aware access — null if user is null
-user?.name ?? 'Guest'   // ...with a fallback
-list?.first             // chains stop at the first null
-user!.name              // assertion — THROWS if null
-user?..save()           // null-aware cascade
-items ...?              // null-aware spread
+final count = 0 ?? 10; // Result is 0, not 10
 ```
 
-**Chaining `?.` short-circuits the whole chain**, which is a common point of confusion:
+**Other null-aware operators:**
+- `user?.name`: Returns `null` if `user` is `null` (stops the whole chain).
+- `user!.name`: Asserts non-null (throws if `null`).
+- `user?..save()`: Null-aware cascade.
 
-```dart
-a?.b.c.d    // if a is null, the ENTIRE expression is null — b, c, d never evaluated
-```
-
-**`??` versus a falsy check** is worth stating explicitly, because developers coming from JavaScript expect `||` behaviour:
-
-```dart
-final count = maybeZero ?? 10;   // 0 is NOT null → result is 0, not 10
-```
-
-`??` tests **only for null**, never for emptiness, zero or false. That's a feature — it means `0`, `''` and `false` are preserved rather than silently replaced.
-
-**In Flutter widget code** this shows up constantly for optional styling and defaults:
+In Flutter, `??` is commonly used for fallback text or styles:
 
 ```dart
 Text(
@@ -916,194 +726,127 @@ Text(
 )
 ```
 
-**A readability note:** deep chains of `??` and `?.` become hard to follow. When you find yourself writing three fallbacks, an early return or a local variable usually reads better — and remember that promoting to a local is also what lets the compiler narrow a nullable field (question 2).
-
 ## 17. How do Extension Methods work in Dart?
-They allow you to add new functionality to existing libraries (even those you don't own, like `String` or `int`).
+Extension methods let you add new methods, getters, setters, or operators to existing classes—even classes you don't own like `String`, `List`, or `BuildContext`.
 
 ```dart
 extension StringCasing on String {
   String toTitleCase() => "${this[0].toUpperCase()}${substring(1)}";
 }
+
 print("hello".toTitleCase()); // "Hello"
 ```
 
-**Resolution is static, not dynamic** — and this is the key technical point. The compiler decides which extension applies based on the **declared type** at the call site, so extensions have zero runtime cost but don't work through `dynamic`:
+**Key facts:**
+
+- **Resolved statically (at compile time):** Dart picks the extension based on the variable's **declared type**. Extensions do **not** work on `dynamic` variables.
 
 ```dart
 dynamic d = "hello";
-// d.toTitleCase();   // RUNTIME ERROR — extensions don't resolve on dynamic
+// d.toTitleCase(); // Runtime error!
 ```
 
-**They can add getters, setters, operators and static members**, not just methods:
+- **Can extend generic and nullable types:**
 
 ```dart
-extension NumberParsing on String {
-  int get asInt => int.parse(this);
-  bool get isEmail => RegExp(r'^[^@]+@[^@]+\.[^@]+$').hasMatch(this);
-}
-
 extension ListExtras<T> on List<T> {
   T? get firstOrNull => isEmpty ? null : first;
-  List<T> get unique => toSet().toList();
 }
-```
 
-The generic form (`on List<T>`) is how you write extensions that preserve type information.
-
-**You can extend nullable types**, which is often more useful than extending the base type:
-
-```dart
 extension StringOrNull on String? {
   bool get isNullOrBlank => this == null || this!.trim().isEmpty;
 }
-
-String? name;
-if (name.isNullOrBlank) { }   // no null check needed at the call site
 ```
 
-**In Flutter, the `BuildContext` extension is the most valuable pattern** — it removes an enormous amount of repetition:
+- **Very useful for `BuildContext` in Flutter:**
 
 ```dart
 extension ContextX on BuildContext {
   ThemeData get theme => Theme.of(this);
   TextTheme get textTheme => Theme.of(this).textTheme;
-  ColorScheme get colors => Theme.of(this).colorScheme;
   Size get screenSize => MediaQuery.sizeOf(this);
-  NavigatorState get nav => Navigator.of(this);
 }
 
-// Before: Theme.of(context).textTheme.titleLarge
-// After:  context.textTheme.titleLarge
+// Usage: context.textTheme.titleLarge
 ```
 
-Many popular packages (`go_router`, `provider`) ship exactly this kind of extension.
-
-**Resolving conflicts** when two extensions define the same member — use explicit application or hide one on import:
-
-```dart
-StringCasing("hello").toTitleCase();          // explicit
-import 'other.dart' hide OtherExtension;      // or exclude it
-```
-
-**The limits:** extensions **cannot add fields** (no state) and **cannot override existing members** — a real method always wins over an extension of the same name. They're syntactic convenience, not a way to modify a class's behaviour.
+**Limitations:**
+- Extensions **cannot add fields** (no state).
+- Extensions **cannot override** existing methods on the class.
+- If two extensions have the same method name, resolve the conflict with `hide` on import or call it explicitly: `StringCasing("hello").toTitleCase()`.
 
 ## 18. What is the difference between `dynamic` and `Object`?
-- `Object`: The base class of all non-null Dart classes. You can only call methods defined on `Object` (like `.toString()`).
-- `dynamic`: Tells the compiler to disable all type-checking for this variable. You can call *any* method on it, but it might crash at runtime.
+- **`Object`:** The root class of all non-null types in Dart. Type checking is still **on**, so you can only call `Object` methods (like `.toString()` or `.hashCode`).
+- **`dynamic`:** Turns **off** compile-time type checking. You can call any method on it, and errors will only show up as crashes at runtime.
 
 ```dart
 Object a = "Hello";
 // a.length; // Compile error
 
 dynamic b = "Hello";
-print(b.length); // Works fine at runtime
+print(b.length); // Works at runtime (crashes if b is an int)
 ```
 
-**`Object` is a type; `dynamic` is the absence of type checking.** That's the cleanest framing. `Object` says "this is *some* value, and I'll only promise what every value supports." `dynamic` says "stop checking — I'll take responsibility at runtime."
-
-**The type hierarchy** under null safety, which clarifies where each sits:
-
-```
-       Object?          ← top type: anything, including null
-       /     \
-   Object    Null       ← Object excludes null
-      |
-   (all other types)
-      |
-    Never               ← bottom type: no values at all
-```
-
-`dynamic` isn't in this hierarchy — it's a *mode*, not a position. It's roughly `Object?` with all checks suppressed.
-
-**Prefer `Object?` and narrow with pattern matching**, which gives you safety without losing flexibility:
+**Best practices:**
+- **Prefer `Object?` with `is` checks:** Dart promotes the type safely inside the `if` block.
 
 ```dart
 void handle(Object? value) {
   if (value is String) {
-    print(value.length);     // promoted to String — fully checked
+    print(value.length); // Safely promoted to String
   } else if (value is int) {
     print(value.isEven);
   }
 }
 ```
 
-Type promotion via `is` is the idiomatic Dart answer, and Dart 3's `switch` patterns make it even cleaner.
-
-**Where `dynamic` is genuinely unavoidable:** JSON. `jsonDecode` returns `dynamic`, and maps come back as `Map<String, dynamic>`:
-
-```dart
-final json = jsonDecode(body) as Map<String, dynamic>;
-final name = json['name'] as String;          // cast at the boundary
-```
-
-**The practice that matters: cast once, at the boundary.** Convert `dynamic` into typed model objects immediately in a `fromJson` factory, and let nothing dynamic leak further into your app. A `dynamic` that propagates through three layers turns every downstream typo into a runtime crash with a confusing stack trace.
-
-**Other dynamic sources** to be aware of: platform channel results (`MethodChannel.invokeMethod` returns `dynamic`), `noSuchMethod`-based mocks, and untyped collection literals.
-
-**Enable the lints** — `avoid_dynamic_calls`, `strict-casts` and `strict-raw-types` in `analysis_options.yaml` — to catch accidental `dynamic` usage. An omitted type annotation infers `dynamic` in some positions, which is how it sneaks in unnoticed.
+- **Cast `dynamic` at the boundary:** You will see `dynamic` in `jsonDecode()` (`Map<String, dynamic>`) and platform channels. Convert it into typed model classes right away in `fromJson` so `dynamic` does not spread through your app.
+- **Enable strict lints:** Turn on `avoid_dynamic_calls`, `strict-casts`, and `strict-raw-types` in `analysis_options.yaml` to catch accidental `dynamic` types.
 
 ## 19. What is an Isolate?
-Dart is single-threaded. Isolates are independent Dart execution contexts, each with its own memory heap and event loop. They do not share memory and communicate only by passing messages.
+Dart is single-threaded, so heavy CPU work on the main thread freezes the UI. **Isolates** are separate worker threads with their **own memory heap and event loop**.
+
+Because isolates do **not** share memory, there are no locks, deadlocks, or race conditions. They communicate only by passing messages through ports.
 
 ```dart
-void heavyTask(SendPort port) { /* compute */ }
-// Spawned in background:
-Isolate.spawn(heavyTask, receivePort.sendPort);
-```
+// Simple one-off background task with compute()
+Future<List<Photo>> parsePhotos(String json) => compute(_parse, json);
 
-**No shared memory is the whole design.** Threads in Java or C++ share a heap, which is why they need locks, and why race conditions and deadlocks exist. Isolates each own their heap and communicate only by **copying messages** over ports — so data races are structurally impossible, and no synchronisation primitives are needed.
-
-**The trade-off is copying cost.** Sending a large list between isolates serialises and copies it, which can outweigh the benefit for small workloads. (`TransferableTypedData` avoids the copy for byte buffers, and Dart 3 added shared immutable objects, but the general rule stands.)
-
-**The crucial distinction from `async`:** `async`/`await` gives **concurrency on one thread** — useful for *waiting* (I/O, network, timers). An isolate gives **true parallelism on another thread** — necessary for *computing*. A heavy synchronous loop inside an `async` function still freezes the UI, because there's only one thread.
-
-```dart
-// Still janks — async doesn't move CPU work off the main thread
-Future<int> bad() async => hugeComputation();
-
-// Runs on another thread — UI stays smooth
-Future<int> good() => compute(hugeComputation, input);
-```
-
-**`compute()` is what you should use 90% of the time** — it spawns an isolate, runs a top-level (or static) function, returns the result, and tears the isolate down:
-
-```dart
-Future<List<Photo>> parsePhotos(String json) =>
-    compute(_parse, json);
-
-List<Photo> _parse(String json) {              // must be top-level or static
+List<Photo> _parse(String json) {
   final list = jsonDecode(json) as List;
   return list.map((e) => Photo.fromJson(e)).toList();
 }
 ```
 
-The function must be top-level or static because a closure capturing state can't be sent to another isolate.
+**`async` vs `Isolate`:**
+- **`async`/`await`:** Concurrency on **one thread**. Best for **waiting** (network calls, file I/O, timers).
+- **`Isolate`:** True parallelism on **another thread**. Best for **computing** (parsing huge JSON, image processing, encryption).
 
-**For long-lived or bidirectional work**, use `Isolate.spawn` with explicit ports, or `Isolate.run` (Dart 2.19+) which is a cleaner one-shot API:
+**Three ways to run isolates:**
+1. **`compute(fn, arg)`** (Flutter): Easiest way to run a top-level or static function in the background and get the result.
+2. **`Isolate.run(() => ...)`** (Dart 2.19+): Clean, modern one-shot background execution.
+3. **`Isolate.spawn(...)`:** For long-lived workers that send multiple messages back and forth using `SendPort` and `ReceivePort`.
 
-```dart
-final result = await Isolate.run(() => expensiveComputation(data));
-```
-
-**What you cannot do in an isolate:** touch the UI, call most Flutter plugin methods (they need the platform thread), or access `BuildContext`. Background isolates need `BackgroundIsolateBinaryMessenger` to use plugins at all.
-
-**When to reach for one:** JSON parsing of large payloads, image processing, encryption, file compression, complex computation. **When not to:** anything I/O-bound, where `async` already keeps the UI responsive at no cost.
+**Limitations:**
+- Functions passed to `compute` or `Isolate.spawn` cannot capture UI state.
+- Isolates cannot touch widgets or `BuildContext`.
+- Sending huge data between isolates copies it (use `TransferableTypedData` for large byte buffers).
 
 ## 20. What is the difference between `==` and `identical()`?
-- `==`: Checks for value equality (can be overridden).
-- `identical()`: Checks for reference equality (do they point to the exact same memory address?).
+- **`==`:** Checks **value equality** (can be overridden in your class).
+- **`identical(a, b)`:** Checks **reference equality** (do `a` and `b` point to the exact same object in memory?).
 
 ```dart
 var a = [1, 2];
 var b = [1, 2];
-print(a == b); // false (List does not override == in Dart)
+print(a == b);          // false (List does not override ==)
 print(identical(a, b)); // false
 ```
 
-**The default `==` *is* `identical()`.** Unless a class overrides it, value equality falls back to reference equality — which is exactly why the `List` example returns `false` and surprises people coming from Python or Kotlin.
+By default, `==` behaves just like `identical()` unless a class overrides it.
 
-**Overriding `==` requires overriding `hashCode` too** — this is the contract, and breaking it silently corrupts `Set` and `Map` behaviour:
+**Overriding `==` and `hashCode`:**
+Whenever you override `==`, you **must** also override `hashCode` (using `Object.hash`). Equal objects must have the same `hashCode`, or `Set` and `Map` lookups will break.
 
 ```dart
 class Point {
@@ -1120,28 +863,8 @@ class Point {
 }
 ```
 
-Two objects that are `==` **must** have the same `hashCode`. If they don't, a `Set` will happily contain duplicates and a `Map` lookup will miss keys that are equal — a genuinely nasty class of bug. `Object.hash()` is the correct modern helper.
+In real projects, packages like **`equatable`** or **`freezed`** generate `==` and `hashCode` for you automatically.
 
-**In practice, don't write this by hand.** Use `package:equatable` or — better — `freezed`, which generates `==`, `hashCode`, `copyWith`, and `toString` from a single declaration:
-
-```dart
-@freezed
-class User with _$User {
-  const factory User({required String id, required String name}) = _User;
-  factory User.fromJson(Map<String, dynamic> j) => _$UserFromJson(j);
-}
-```
-
-**Why this matters so much in Flutter**, which is the real reason this question is asked: equality drives rebuild decisions.
-
-- **`BlocBuilder` and `Riverpod` skip rebuilds when the new state `==` the old one.** A state class without a proper `==` override is never equal to its predecessor, so **every emission rebuilds the UI** even when nothing changed.
-- **`didUpdateWidget`** and `AnimatedWidget` comparisons rely on it.
-- **`const` widgets are canonicalised**, so `identical()` returns true for them — which is precisely how Flutter skips rebuilding const subtrees.
-
-```dart
-const a = Text('hi');
-const b = Text('hi');
-print(identical(a, b));   // true — same canonical instance
-```
-
-**`identical()` is also the fastest possible check**, which is why performance-sensitive framework code (and well-written `==` overrides, as above) starts with it as a short-circuit.
+**Why this matters in Flutter:**
+- **State management (BLoC / Riverpod):** Rebuild checks compare the old state and new state with `==`. If you forget to override `==`, every emission looks "different" and triggers unnecessary UI rebuilds.
+- **`const` widgets:** Identical `const` widgets share the same memory address (`identical(a, b)` is `true`), which lets Flutter skip rebuilding them.

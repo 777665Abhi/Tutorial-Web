@@ -31,6 +31,8 @@ export default function RootLayout({
             <Link href="/tutorials/java">Java</Link>
             <Link href="/tutorials/dsa">DSA</Link>
             <Link href="/tutorials/python">Python</Link>
+            <Link href="/tutorials/nodejs">Node.js</Link>
+            <Link href="/tutorials/articles">Articles</Link>
           </div>
           <div>
             <Link href="#" className="btn btn-primary">Login</Link>
